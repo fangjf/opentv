@@ -17,6 +17,12 @@
     "ja-JP": "ローカル H3 が要求を拒否しました。画像サイズとモデルを確認してください。",
     "ko-KR": "로컬 H3가 요청을 거부했습니다. 이미지 크기와 모델을 확인하세요."
   },
+  "generation_failed": {
+    "en-US": "Local H3 image generation failed. Try again.",
+    "zh-CN": "本地 H3 生图失败。请重试。",
+    "ja-JP": "ローカル H3 の画像生成に失敗しました。もう一度お試しください。",
+    "ko-KR": "로컬 H3 이미지 생성에 실패했습니다. 다시 시도하세요."
+  },
   "connection_failed": {
     "en-US": "Cannot reach local H3. Check the address and port.",
     "zh-CN": "无法连接本地 H3。请检查服务地址和端口。",

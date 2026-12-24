@@ -433,9 +433,10 @@ async function probeServices(port, installDir, hardware) {
   const h3NcnnReady = Boolean(h3NcnnBin && h3NcnnHasWeights);
   const h3NcnnCachedGb = h3NcnnHasWeights ? 0 : cachedH3NcnnWeightGb(h3NcnnModelDir);
 
-  const [statsRes, objInfoRes, sglang30k, sglang8k, telaService] = await Promise.all([
+  const [statsRes, objInfoRes, pageServiceRes, sglang30k, sglang8k, telaService] = await Promise.all([
     fetchJson(`${comfyBaseUrl}/system_stats`),
     fetchJson(`${comfyBaseUrl}/object_info`),
+    fetchJson(`${comfyBaseUrl}/freevideo/service`), // FreeVideo 0.7+ page service: no /system_stats, no /object_info
     fetchJson('http://127.0.0.1:30000/v1/models'),
     fetchJson('http://127.0.0.1:8000/v1/models'),
     probeTelaService(fetchJson, findBinaryOnPath),
@@ -446,7 +447,7 @@ async function probeServices(port, installDir, hardware) {
   let comfyRunning = false;
   let comfyDetail;
 
-  if (statsRes.ok) {
+  if (pageServiceRes.ok && pageServiceRes.data?.service === 'freevideo-pages') { freeVideoRunning = true; comfyDetail = `FreeVideo service ${pageServiceRes.data.version ?? ''}`.trim(); } else if (statsRes.ok) {
     const objKeys =
       objInfoRes.ok && objInfoRes.data && typeof objInfoRes.data === 'object'
         ? Object.keys(objInfoRes.data)

@@ -23,7 +23,9 @@ export function unavailableLocalImage(providerId = 'local-minimax-h3'): never {
   throw new LocalImageError('engine_not_ready');
 }
 
-export async function localImageFetch(url: string, init: RequestInit, request: typeof fetch = fetch) {
+export async function localImageFetch(
+  url: string, init: RequestInit, request: typeof fetch = fetch, failure?: { body?: string },
+) {
   init.signal?.throwIfAborted();
   let response: Response;
   try {
@@ -35,7 +37,15 @@ export async function localImageFetch(url: string, init: RequestInit, request: t
   }
   if (response.ok || init.method !== 'POST') return response;
   const status = response.status;
-  await response.body?.cancel();
+  if (failure) {
+    try {
+      failure.body = await response.text();
+    } catch {
+      // fail-open: an unreadable failure body leaves the mapped HTTP status in charge.
+    }
+  } else {
+    await response.body?.cancel();
+  }
   if (status === 503) throw new LocalImageError('engine_not_ready', status);
   if (status === 0) throw new LocalImageError('connection_failed');
   if (status === 404 || status === 405) throw new LocalImageError('endpoint_unsupported', status);
@@ -76,13 +86,22 @@ export async function checkLocalImageEndpoint(
     }
     return response;
   };
-  const readiness = await probeMetadata(await probe(comfy ? baseUrl + '/system_stats' : root + '/health', 'GET'));
+  const statsResponse = await probe(comfy ? baseUrl + '/system_stats' : root + '/health', 'GET');
+  const statsOk = statsResponse.ok;
+  const readiness = await probeMetadata(statsResponse);
   if (readiness?.ready === false || ['loading', 'starting', 'not_ready'].includes(String(readiness?.status))) {
     throw new LocalImageError('engine_not_ready');
   }
   const response = await probe(url, comfy ? 'GET' : 'OPTIONS');
   // Older servers may omit discovery or reject OPTIONS even when POST works.
   if (comfy) {
+    // FreeVideo 0.7+'s page service answers neither ComfyUI route; its own image service is the way in.
+    if (!statsOk && !response.ok) {
+      await response.body?.cancel();
+      const { detectFreeVideoImageService } = await import('./freevideo-image.ts');
+      if (await detectFreeVideoImageService(baseUrl, headers, probeSignal)) return;
+      throw new LocalImageError('endpoint_unsupported');
+    }
     const info = await probeMetadata(response);
     if (info && typeof info === 'object' && !Array.isArray(info) && !info.error && !info.MiniMaxH3ImageGenerate) {
       throw new LocalImageError('endpoint_unsupported');

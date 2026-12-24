@@ -1,5 +1,6 @@
 import type { ModelDescriptor, ProviderConfig } from '../../shared/types.ts';
 import { MissingProviderCredentialsError } from './errors.ts';
+import { listFreeVideoImageModels } from './freevideo-image.ts';
 import { unavailableLocalImage } from './local-image.ts';
 import type { LocalVideoEngine } from './local-video.ts';
 
@@ -155,4 +156,22 @@ export function buildLocalVideoModels(
     });
   }
   return curated.filter(m => m.modality === 'video' || (m.modality === 'image' && !isNcnn && engine !== 'h3c'));
+}
+
+// FreeVideo 0.7+'s page service owns its image models: list the ones it reports ready, and keep
+// the curated image model whenever the endpoint is stopped or answers nothing.
+export async function buildLiveLocalVideoModels(
+  provider: ProviderConfig,
+  engine: LocalVideoEngine,
+  signal?: AbortSignal,
+): Promise<ModelDescriptor[]> {
+  const curated = buildLocalVideoModels(provider, engine);
+  if (engine !== 'freevideo') return curated;
+  const images = await listFreeVideoImageModels(provider, signal);
+  if (!images) return curated;
+  const custom = new Set((provider.customModels ?? []).map((model) => model.id));
+  return [
+    ...curated.filter((model) => model.modality !== 'image' || custom.has(model.id)),
+    ...images,
+  ];
 }

@@ -22,6 +22,7 @@ export function structuredTrackingError(error: unknown): string | undefined {
     if (errCode === 'local_image_connection_failed') return 'network';
     if (errCode === 'local_image_engine_not_ready') return status === 503 ? 'server_error' : 'validation';
     if (errCode === 'local_image_endpoint_unsupported' || errCode === 'local_image_invalid_request') return 'validation';
+    if (errCode === 'local_image_generation_failed') return 'runtime';
     if (status === 402 && rec.phase === 'download') return 'runtime';
     if (billingCode === 'insufficient_balance' || errCode === 'insufficient_balance' || status === 402) {
       return 'insufficient_balance';

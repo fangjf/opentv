@@ -1,5 +1,13 @@
+import { localImageFetch } from './local-image.ts';
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function buildAuthHeaders(apiKey?: string, extra: Record<string, string> = {}): Record<string, string> {
+  const headers: Record<string, string> = { 'User-Agent': 'OpenTV/1.0', ...extra };
+  if (apiKey?.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
+  return headers;
 }
 
 // Some reverse proxies serve a successful HTML page for every unknown route.
@@ -36,4 +44,27 @@ export async function comfySystemStats(response: Response) {
     version: typeof version === 'string' ? version : undefined,
     device: typeof device === 'string' ? device : undefined,
   };
+}
+
+// FreeVideo 0.7+ serves its own page service and answers neither ComfyUI's /system_stats nor
+// /object_info; it names itself on /freevideo/service instead. Anything else on the port (a
+// ComfyUI, a reverse proxy's fallback page) answers nothing this accepts.
+export async function probeFreeVideoService(baseUrl: string, headers: Record<string, string>) {
+  try {
+    const response = await localImageFetch(`${baseUrl}/freevideo/service`, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+    const service = await readProbe(response);
+    if (!service || service.service !== 'freevideo-pages') return null;
+    return { version: typeof service.version === 'string' ? service.version : undefined };
+  } catch {
+    // fail-open: a port that cannot answer this route is not FreeVideo's page service; the caller keeps its own verdict.
+    return null;
+  }
 }

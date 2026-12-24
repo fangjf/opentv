@@ -1,6 +1,6 @@
 import type { LocalVideoEngine } from './local-video.ts';
 
-type LocalFailure = 'engine_not_ready' | 'endpoint_unsupported' | 'invalid_request' | 'connection_failed'
+type LocalFailure = 'engine_not_ready' | 'endpoint_unsupported' | 'invalid_request' | 'generation_failed' | 'connection_failed'
   | 'weights' | 'executable' | 'input' | 'output' | 'backend_route' | 'backend_response' | 'unsupported';
 const inputCodes = new Set(['media_input_missing', 'media_input_empty', 'media_input_corrupt', 'media_input_cross_project',
   'video_ref_missing_image', 'video_i2v_missing_first_frame']);

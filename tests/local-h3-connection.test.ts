@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import { testLocalVideoConnection } from '../server/providers/local-video.ts';
 import { createServer } from './fixtures/server.ts';
 
 const engines = ['comfyui', 'freevideo', 'sglang', 'tela'] as const;
 const id = 'local-minimax-h3';
+const execFileAsync = promisify(execFile);
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 test('Test & Connect keeps a working Local H3 provider when a different URL returns an HTML fallback', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'local-connect-'));
@@ -79,3 +84,77 @@ for (const engine of engines) {
     assert.equal((await check()).ok, true);
   });
 }
+
+test('connects to a FreeVideo page service that answers 404 on ComfyUI /system_stats', async t => {
+  const asked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    const target = String(url);
+    asked.push(target);
+    if (target.endsWith('/freevideo/service')) {
+      return new Response(JSON.stringify({ service: 'freevideo-pages', version: '9f41eecfe76e2b4b', pid: 520 }));
+    }
+    return new Response('Not found', { status: 404 });
+  });
+
+  const result = await testLocalVideoConnection({
+    id, kind: 'local-video', name: 'Test', enabled: true, baseUrl: 'http://127.0.0.1:8188', notes: 'engine=freevideo',
+  });
+
+  assert.equal(result.ok, true);
+  assert.match(result.message, /FreeVideo/);
+  assert.ok(asked.some((url) => url.endsWith('/freevideo/service')));
+});
+
+test('keeps the /system_stats failure when the port is not a FreeVideo page service', async t => {
+  let serviceBody = '';
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    if (String(url).endsWith('/freevideo/service')) return new Response(serviceBody);
+    return new Response('Not found', { status: 404 });
+  });
+  const check = () => testLocalVideoConnection({
+    id, kind: 'local-video', name: 'Test', enabled: true, baseUrl: 'http://127.0.0.1:8188', notes: 'engine=freevideo',
+  });
+
+  for (const body of [
+    '{"private":',
+    'null',
+    JSON.stringify({ service: 'comfyui' }),
+    JSON.stringify({ service: 'freevideo-pages', error: 'private' }),
+  ]) {
+    serviceBody = body;
+    const result = await check();
+    assert.equal(result.ok, false, body);
+    assert.match(result.message, /HTTP 404/);
+    assert.doesNotMatch(result.message, /private/);
+  }
+});
+
+test('doctor-h3.mjs reports a FreeVideo page service as running without ComfyUI /system_stats', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'local-h3-service-'));
+  const preload = join(root, 'service.mjs');
+  await writeFile(preload, `
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith('/freevideo/service')) {
+        return { ok: true, status: 200, json: async () => ({ service: 'freevideo-pages', version: 'test-version', pid: 1 }) };
+      }
+      return { ok: false, status: 404, json: async () => null };
+    };
+  `);
+
+  const { stdout } = await execFileAsync(process.execPath, [
+    '--import', pathToFileURL(preload).href,
+    join(REPO_ROOT, 'scripts', 'local-h3', 'doctor-h3.mjs'), '--json', '--install-dir', root,
+  ], { cwd: REPO_ROOT, timeout: 30_000 });
+
+  const report = JSON.parse(stdout) as {
+    activeEngine?: string;
+    activeEndpoint?: string;
+    services: Array<{ engine: string; running: boolean; endpoint?: string; detail?: string }>;
+  };
+  const freeVideo = report.services.find((service) => service.engine === 'freevideo');
+  assert.equal(freeVideo?.running, true);
+  assert.equal(freeVideo?.endpoint, 'http://127.0.0.1:8188');
+  assert.equal(report.services.find((service) => service.engine === 'comfyui')?.running, false);
+  assert.equal(report.activeEngine, 'freevideo');
+  assert.equal(report.activeEndpoint, 'http://127.0.0.1:8188');
+});

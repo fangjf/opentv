@@ -102,7 +102,7 @@ export function LocalH3Card() {
       if (wasLaunchingRef.current && !next.running) {
         // Setup just finished installing/starting — re-probe live services & refresh models immediately
         await loadStatus(true);
-        await Promise.all([refreshProviders(), refreshModels()]);
+        await Promise.all([refreshProviders(), refreshModels({ refresh: true })]);
       }
       wasLaunchingRef.current = next.running;
     } catch {
@@ -183,7 +183,7 @@ export function LocalH3Card() {
         ...(activeEngine === 'h3-ncnn' ? { roughMode: ncnnRoughMode } : {}),
       });
       setReport(res.report);
-      await Promise.all([refreshProviders(), refreshModels()]);
+      await Promise.all([refreshProviders(), refreshModels({ refresh: true })]);
       pushToast(
         isZh
           ? `已接入本地 MiniMax H3 (${activeEngine ?? 'local'})`
@@ -217,7 +217,7 @@ export function LocalH3Card() {
         verify: true,
       });
       setReport(res.report);
-      await Promise.all([refreshProviders(), refreshModels()]);
+      await Promise.all([refreshProviders(), refreshModels({ refresh: true })]);
       pushToast(`${externalCopy.connectedToast} (${input.engine})`, 'success');
       return true;
     } catch (err) {

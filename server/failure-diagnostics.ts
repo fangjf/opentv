@@ -17,6 +17,7 @@ function failureReason(error: unknown) {
     case 'local_image_engine_not_ready': return 'engine_not_ready';
     case 'local_image_endpoint_unsupported': return 'endpoint_unsupported';
     case 'local_image_invalid_request': return 'invalid_request';
+    case 'local_image_generation_failed': return 'generation_failed';
     case 'local_image_connection_failed': return 'connection_failed';
     default: return 'other';
   }

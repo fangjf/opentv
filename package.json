@@ -36,7 +36,18 @@
     "local-first"
   ],
   "private": true,
-  "files": ["cli", "mcp", "server", "shared", "scripts", "web/dist", "examples", "dist/skills", "dist/community-skills.json", "NOTICE"],
+  "files": [
+    "cli",
+    "mcp",
+    "server",
+    "shared",
+    "scripts",
+    "web/dist",
+    "examples",
+    "dist/skills",
+    "dist/community-skills.json",
+    "NOTICE"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.19.0",
@@ -135,5 +146,9 @@
       "minimatch": "11.0.12",
       "semver": "7.8.6"
     }
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "protobufjs@7.6.6": true
   }
 }

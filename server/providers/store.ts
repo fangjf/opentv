@@ -127,7 +127,7 @@ import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
 import {
   DEFAULT_LOCAL_H3_URL, detectLocalVideoEngine, generateLocalImage, generateLocalVideo,
-  listLocalVideoModels, preflightLocalImage, testLocalVideoConnection,
+  listLocalVideoModelsLive, preflightLocalImage, testLocalVideoConnection,
 } from './local-video.ts';
 import {
   clearOpenDesignCaches, withWorkflowAccount, hasWorkflowAccount,
@@ -1527,7 +1527,7 @@ export class ProviderService {
         }
         if (p.kind === 'local-video') {
           if (opts.modality === 'text' || opts.modality === 'audio') return [];
-          return listLocalVideoModels(p);
+          return listLocalVideoModelsLive(p, opts.signal);
         }
         return [];
       }),

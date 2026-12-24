@@ -1,3 +1,4 @@
+import { mediaInputError } from './asset-access.ts';
 import { templateCacheInputs } from '../projects/asset-paths.ts';
 import { FileCache } from '../file-cache.ts';
 import { spawnManaged as spawn, stopChild } from '../child-processes.ts';
@@ -1021,8 +1022,7 @@ export async function assertValidMediaInputs(
 ): Promise<void> {
   const diagnostics = await validateMediaInputs(items, options);
   if (diagnostics.length === 0) return;
-  const { code, message } = formatMediaInputDiagnostics(diagnostics, options.locale ?? 'zh-CN');
-  throw new NodeValidationError(message, code);
+  throw mediaInputError(diagnostics, options.locale ?? 'zh-CN');
 }
 
 async function validateMediaBuffer(

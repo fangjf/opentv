@@ -804,7 +804,7 @@
       "count": 2
     },
     "od/no-cjk-literal": {
-      "count": 77
+      "count": 47
     },
     "od/no-error-message-match": {
       "count": 3
@@ -932,7 +932,7 @@
   },
   "server/index.ts": {
     "od/no-cjk-literal": {
-      "count": 36
+      "count": 12
     },
     "od/no-error-message-match": {
       "count": 7
@@ -1018,7 +1018,7 @@
   },
   "server/mcp/tools.ts": {
     "od/no-cjk-literal": {
-      "count": 17
+      "count": 2
     },
     "od/no-process-env": {
       "count": 7
@@ -1096,16 +1096,13 @@
     "od/no-api-path-literal": {
       "count": 1
     },
-    "od/no-cjk-literal": {
-      "count": 4
-    },
     "od/no-swallowed-catch": {
       "count": 3
     }
   },
   "server/projects/entities.ts": {
     "od/no-cjk-literal": {
-      "count": 13
+      "count": 12
     },
     "od/no-swallowed-catch": {
       "count": 4
@@ -1129,7 +1126,7 @@
   },
   "server/projects/store.ts": {
     "od/no-cjk-literal": {
-      "count": 17
+      "count": 1
     },
     "od/no-process-env": {
       "count": 1
@@ -1143,7 +1140,7 @@
   },
   "server/projects/templates.ts": {
     "od/no-cjk-literal": {
-      "count": 56
+      "count": 54
     },
     "od/no-process-env": {
       "count": 1
@@ -1280,10 +1277,10 @@
       "count": 3
     },
     "od/no-raw-fetch": {
-      "count": 12
+      "count": 10
     },
     "od/no-swallowed-catch": {
-      "count": 10
+      "count": 2
     }
   },
   "server/providers/media-model.ts": {
@@ -1312,7 +1309,7 @@
       "count": 10
     },
     "od/no-cjk-literal": {
-      "count": 25
+      "count": 9
     },
     "od/no-error-message-match": {
       "count": 8
@@ -1335,7 +1332,7 @@
       "count": 1
     },
     "od/no-cjk-literal": {
-      "count": 58
+      "count": 52
     },
     "od/no-process-env": {
       "count": 11
@@ -1371,7 +1368,7 @@
       "count": 2
     },
     "od/no-cjk-literal": {
-      "count": 108
+      "count": 90
     },
     "od/no-error-message-match": {
       "count": 1
@@ -1443,7 +1440,7 @@
   },
   "server/remake/retake.ts": {
     "od/no-cjk-literal": {
-      "count": 4
+      "count": 1
     }
   },
   "server/remake/routes.ts": {
@@ -1581,7 +1578,7 @@
   },
   "server/workflows/executor.ts": {
     "od/no-cjk-literal": {
-      "count": 62
+      "count": 40
     },
     "od/no-error-message-match": {
       "count": 2
@@ -1594,9 +1591,6 @@
     }
   },
   "server/workflows/http-jobs.ts": {
-    "od/no-cjk-literal": {
-      "count": 1
-    },
     "od/no-swallowed-catch": {
       "count": 4
     }
@@ -1619,7 +1613,7 @@
   },
   "shared/adapt-production.ts": {
     "od/no-cjk-literal": {
-      "count": 28
+      "count": 27
     }
   },
   "shared/adapt-timing.ts": {
@@ -1666,7 +1660,7 @@
   },
   "shared/asset-drop.ts": {
     "od/no-cjk-literal": {
-      "count": 5
+      "count": 3
     },
     "od/no-locale-branch": {
       "count": 2
@@ -2844,13 +2838,13 @@
   },
   "web/src/components/canvas/NodeParamDock.tsx": {
     "no-unused-vars": {
-      "count": 5
+      "count": 4
     },
     "od/no-cjk-literal": {
-      "count": 200
+      "count": 197
     },
     "od/no-locale-branch": {
-      "count": 195
+      "count": 192
     },
     "react-hooks/exhaustive-deps": {
       "count": 3
@@ -2962,10 +2956,10 @@
   },
   "web/src/components/canvas/nodes/ScriptNode.tsx": {
     "od/no-cjk-literal": {
-      "count": 16
+      "count": 11
     },
     "od/no-locale-branch": {
-      "count": 13
+      "count": 8
     }
   },
   "web/src/components/canvas/nodes/Stage3DEntry.tsx": {
@@ -3001,9 +2995,6 @@
     }
   },
   "web/src/components/chrome/CanvasSubBar.tsx": {
-    "od/no-cjk-literal": {
-      "count": 19
-    },
     "od/no-locale-branch": {
       "count": 18
     }
@@ -3389,7 +3380,7 @@
   },
   "web/src/components/remake/AdaptProductionStage.tsx": {
     "od/no-cjk-literal": {
-      "count": 229
+      "count": 209
     },
     "od/no-error-message-match": {
       "count": 20
@@ -3400,7 +3391,7 @@
   },
   "web/src/components/remake/AdaptStudio.tsx": {
     "od/no-cjk-literal": {
-      "count": 192
+      "count": 190
     },
     "od/no-raw-storage": {
       "count": 3
@@ -3614,7 +3605,7 @@
       "count": 11
     },
     "od/no-cjk-literal": {
-      "count": 181
+      "count": 175
     },
     "od/no-locale-branch": {
       "count": 67
@@ -3856,7 +3847,7 @@
       "count": 2
     },
     "od/no-cjk-literal": {
-      "count": 50
+      "count": 47
     },
     "od/no-error-message-match": {
       "count": 1

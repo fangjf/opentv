@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { MAX_EPISODE_SEC, runtimeSec } from '../../shared/adapt-timing.ts';
 import { dialogueText, lineProblem, speechUnits, type SceneLine } from '../../shared/scene-dialogue.ts';
 import { loadCreativeSopBundle } from './creative-sop.ts';

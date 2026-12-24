@@ -1,4 +1,5 @@
 import { compatibleFetch } from './compatible.ts';
+import { generationStep } from '../generation-tracking.ts';
 import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -127,7 +128,7 @@ export async function upscale(req: ImageGenerationRequest, provider: ProviderCon
   const expected = req.upscaleReview;
   if (!expected || !/^[a-f0-9]{64}$/.test(expected.order) || !provider.apiKey ||
       req.mode !== 'upscale' || req.resolution !== undefined || req.consistencyImagePaths?.length) throw new NodeValidationError(check);
-  const { bytes, prefix, review, swapped } = await runwayInput(provider, req.referenceImages, req.outscale, req.signal);
+  const { bytes, prefix, review, swapped } = await generationStep('read', () => runwayInput(provider, req.referenceImages, req.outscale, req.signal));
   if (review.binding !== expected.binding) throw new NodeValidationError(check);
   const body = JSON.stringify({ model: runwayUpscaler, scaleFactor: review.scale, imageUri: prefix + bytes.toString('base64') });
   const key = provider.apiKey;

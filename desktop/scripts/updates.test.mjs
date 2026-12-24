@@ -1,3 +1,4 @@
+import { closeBeforeCleanup, updateTempDir } from './update-fixtures.mjs';
 import { testStartupLocale } from './startup-locale.test.mjs';
 import { BRAND } from '../../shared/brand.ts';
 import { registerIpcContracts } from './ipc-contract.test.mjs';
@@ -20,7 +21,7 @@ import { MacUpdater } from 'electron-updater/out/MacUpdater.js';
 import { NsisUpdater } from 'electron-updater/out/NsisUpdater.js';
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor.js';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { configureTestChannel, updateChannel } from './update-channel.mjs';
 import { createRequire } from 'node:module';
@@ -76,8 +77,7 @@ test('the packaged provider checks stable R2 feeds and resolves both Mac blockma
 });
 
 async function nsisFixture(t, signatureError = null, downloadStatus = 200) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-nsis-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await updateTempDir(t, 'opentv-nsis-');
   const appUpdateConfigPath = path.join(dir, 'app-update.yml');
   const { publish, nsis, win } = parse(await readFile(new URL('../electron-builder.yml', import.meta.url), 'utf8'));
   assert.equal(nsis.perMachine, false);
@@ -106,7 +106,7 @@ async function nsisFixture(t, signatureError = null, downloadStatus = 200) {
   // the OS signature check, redirect downloads to loopback and capture launches.
   const server = createServer((_req, res) => res.writeHead(downloadStatus).end(contents)).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  t.after(() => server.close());
+  closeBeforeCleanup(t, () => server[Symbol.asyncDispose]());
   updater.httpExecutor = Object.assign(new ElectronHttpExecutor(), {
     async request() { checks.push(feed.version); return JSON.stringify(feed); },
     createRequest(options, callback) {
@@ -331,8 +331,7 @@ async function simulate({ report, mode, error, packaged = true, platform = 'linu
 }
 
 test('update telemetry distinguishes differential, full fallback, choices and install failures', async t => {
-  const userData = await mkdtemp(path.join(os.tmpdir(), 'opentv-events-'));
-  t.after(() => rm(userData, { recursive: true, force: true }));
+  const userData = await updateTempDir(t, 'opentv-events-');
   const events = async options => {
     const list = [];
     await simulate({ userData, platform: 'darwin', report: event => list.push(event), ...options });
@@ -472,8 +471,7 @@ test('the ready notice hides for a day after Later, returns on schedule or relau
 });
 
 test('each version shows the ready notice at most three times across launches', async t => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-reminders-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await updateTempDir(t, 'opentv-reminders-');
   const store = path.join(dir, 'update-reminders.json');
   let now = 0;
   const timers = [];
@@ -533,8 +531,7 @@ test('skip dev, unsigned macOS and unpacked Linux', async () => {
 
 for (const platform of ['linux', 'win32']) {
   test(`portable ${platform} only prompts, never downloads or installs, and remembers a skipped version`, async t => {
-    const userData = await mkdtemp(path.join(os.tmpdir(), 'opentv-updates-'));
-    t.after(() => rm(userData, { recursive: true, force: true }));
+    const userData = await updateTempDir(t, 'opentv-updates-');
     const options = { platform, userData, env: { APPIMAGE: 'app', PORTABLE_EXECUTABLE_FILE: 'app.exe' } };
     const checked = ['load', 'check'];
     const prompt = [...checked, 'prompt 1.2.3'];
@@ -698,8 +695,7 @@ test('only packaged releases check at launch, every four hours and 30 seconds af
 });
 
 test('later checks replace superseded Mac and NSIS downloads and announce new AppImages', async t => {
-  const userData = await mkdtemp(path.join(os.tmpdir(), 'opentv-recheck-'));
-  t.after(() => rm(userData, { recursive: true, force: true }));
+  const userData = await updateTempDir(t, 'opentv-recheck-');
   for (const platform of ['darwin', 'win32', 'linux']) {
     const prompts = [];
     const downloads = [];
@@ -794,8 +790,7 @@ describe('desktop update entry points', () => {
     let bridge;
     let menu;
     const previousHome = startup.previousHome;
-    const home = previousHome ?? await mkdtemp(path.join(os.tmpdir(), 'opentv-startup-'));
-    if (!previousHome) t.after(() => rm(home, { recursive: true, force: true }));
+    const home = previousHome ?? await updateTempDir(t, 'opentv-startup-');
     const isolated = resolveIsolatedDesktopHome({ testChannel: channel === 'test' && !testApi }, home);
     const config = path.join(isolated ?? home, 'config.json');
     await mkdir(path.dirname(config), { recursive: true });
@@ -1026,7 +1021,7 @@ describe('desktop update entry points', () => {
     const rethrows = [];
     if (startup.dom) mocks['node:os'] = { ...os, homedir: () => home, tmpdir: () => home };
     if (startup.dom) mocks['./cursorOverlay.ts'] = { updateSystemCursorOverlay(payload) { assert.equal(payload.action, 'hide'); } };
-    for (const entry of ['preload', 'observability', 'permissionGuide', 'saveMedia', 'nativeWindow', 'diagnostic-export', 'updatePrompts', 'main']) {
+    for (const entry of ['preload', 'observability', 'permissionGuide', 'saveMedia', 'nativeWindow', 'diagnostic-export', 'updatePrompts', 'startup-log', 'main']) {
       const url = new URL('../src/' + entry + '.ts', import.meta.url);
       const require = createRequire(url);
       const { code } = transformSync(await readFile(url, 'utf8'), {
@@ -1060,7 +1055,7 @@ describe('desktop update entry points', () => {
         return { forwarded: lockRequests[0] };
       }
     }
-    t.after(() => electron.app.emit('will-quit'));
+    closeBeforeCleanup(t, () => electron.app.emit('will-quit'));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(starts, 1);
     assert.deepEqual(proxyCalls, []);
@@ -1808,6 +1803,15 @@ describe('desktop update entry points', () => {
     }
   });
 
+  test('all desktop fixtures quit before the first directory cleanup can fail', async t => {
+    const quit = [];
+    t.after(() => assert.deepEqual(quit.sort(), ['darwin', 'win32']));
+    for (const platform of ['darwin', 'win32']) {
+      const { app } = await desktopFixture(t, platform, false, 'silent');
+      app.once('will-quit', () => quit.push(platform));
+    }
+  });
+
   test('the first menu and update dialog use the saved language on every platform', async t => {
     for (const platform of ['darwin', 'win32', 'linux']) {
       for (const [locale, systemZh, zh] of [
@@ -2367,8 +2371,7 @@ test('repeated quits wait for the same stop and allow the final quit through', a
 });
 
 test('both prompts only display bounded version labels', async t => {
-  const userData = await mkdtemp(path.join(os.tmpdir(), 'opentv-updates-'));
-  t.after(() => rm(userData, { recursive: true, force: true }));
+  const userData = await updateTempDir(t, 'opentv-updates-');
   for (const platform of ['linux', 'darwin']) {
     const options = { platform, userData, accept: false, choice: 'later' };
     const checked = platform === 'darwin' ? ['load', 'check', 'download'] : ['load', 'check'];
@@ -2425,8 +2428,7 @@ test('start reuses an already-running sidecar instead of spawning a duplicate', 
 
 test('only development sidecars mirror stdout and stderr, and restarts retain the previous launch', async t => {
   const { DesktopLogger } = await import('../src/logger.ts');
-  const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-sidecar-logs-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await updateTempDir(t, 'opentv-sidecar-logs-');
   await mkdir(path.join(root, 'server'));
   await writeFile(path.join(root, 'server', 'index.mjs'), `
     import { createServer } from 'node:http';
@@ -2508,8 +2510,7 @@ test('test prereleases enforce a reachable floor, with manual fallback when down
 });
 
 test('MacUpdater configures the local ZIP feed before deferred native verification', async t => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-mac-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await updateTempDir(t, 'opentv-mac-');
   const downloadedFile = path.join(dir, 'test.zip');
   const contents = 'local update fixture';
   await writeFile(downloadedFile, contents);
@@ -2541,7 +2542,7 @@ test('MacUpdater configures the local ZIP feed before deferred native verificati
       };
     },
   });
-  t.after(() => updater.closeServerIfExists());
+  closeBeforeCleanup(t, () => updater.closeServerIfExists());
   const updates = createDesktopUpdates({
     packaged: true, platform: 'darwin', signed: async () => true, nativeMacUpdater: native,
     load: async () => updater, showReady() {},
@@ -2575,8 +2576,7 @@ test('the test build selects an isolated feed and updater cache', async t => {
   assert.equal(updateChannel({ OPENTV_API_ENV: 'prod', OPENTV_UPDATE_CHANNEL: 'test' }), 'test');
   assert.throws(() => updateChannel({ OPENTV_UPDATE_CHANNEL: 'auto' }));
   assert.throws(() => updateChannel({ OPENTV_API_ENV: 'test', OPENTV_UPDATE_CHANNEL: 'stable' }));
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-test-feed-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = await updateTempDir(t, 'opentv-test-feed-');
   for (const name of ['electron-builder.yml', 'package.json']) {
     await writeFile(path.join(dir, name), await readFile(new URL('../' + name, import.meta.url)));
   }

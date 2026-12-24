@@ -113,14 +113,14 @@ export const VideoNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const isZh = locale === 'zh-CN';
 
   const order = useAppStore(s => s.getActiveProject()?.videoOrders?.findLast(o =>
-    o.canvasId === s.activeCanvasId && o.nodeId === id && (o.waitTimedOut || isVideoEditOrder(o)) &&
+    o.canvasId === s.activeCanvasId && o.nodeId === id && !('multiOutput' in o) && (o.waitTimedOut || isVideoEditOrder(o)) &&
     (o.status === 'pending' || o.status === 'succeeded')));
   // An unconfirmed order for other settings: nothing was submitted for the current ones.
   const switchedOrder = useAppStore(s => {
     const project = s.getActiveProject();
     if (!project || !s.activeCanvasId) return undefined;
     const open = outstandingVideoOrder(project, s.activeCanvasId, id);
-    if (open?.status !== 'pending') return undefined;
+    if (open?.status !== 'pending' || 'multiOutput' in open) return undefined;
     const canvas = s.canvases[canvasKey(project.id, s.activeCanvasId)];
     const node = canvas?.nodes.find(n => n.id === id);
     return node && videoOrderInputsChanged(open, project, canvas, node) ? open : undefined;

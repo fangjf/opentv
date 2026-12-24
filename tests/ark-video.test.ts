@@ -10,7 +10,7 @@ import { resolveMediaBinaries } from '../server/media/ffmpeg.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import { createWorkflowProviderAdapter, MissingProviderCredentialsError, ProviderService } from '../server/providers/store.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
-import { getAllowedAspectRatios, reconcileNodeParamsForModel, speechVoiceState } from '../shared/model-capabilities.ts';
+import { getAllowedAspectRatios, isModelAvailable, reconcileNodeParamsForModel, speechVoiceState } from '../shared/model-capabilities.ts';
 import { validateCanvasNodeInputs } from '../shared/node-validation.ts';
 import { makeValidPng, VALID_MP3_BUFFER } from './fixtures/media.ts';
 
@@ -22,6 +22,12 @@ const image = 'doubao-seedream-5-0-flash-260915';
 const seedAudio = 'doubao-seed-audio-1-5-261128';
 const key = 'mock-ark-credential';
 const request = { providerId, model, prompt: 'roll' };
+const bytePlus = {
+  providerId: 'byteplus',
+  baseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3',
+  model: 'dreamina-seedance-2-5-flash-261115',
+  standard26: ['dreamina-seedance-2-6-261215', 'dreamina-seedance-2-6'],
+};
 const clip = 'https://media.example/clip.mp4?signature=private';
 const success = { status: 'succeeded', content: { video_url: clip } };
 const mp4 = execFileSync((await resolveMediaBinaries()).ffmpeg!, [
@@ -39,6 +45,9 @@ async function setup(context: TestContext, responses: Response[] = []) {
     if (url === `${baseUrl}/models`) {
       const ids = [model, 'doubao-seedance-1-5-pro-251215', image, 'doubao-seed-2-0-pro', 'doubao-tts', seedAudio];
       return Response.json({ data: ids.map(id => ({ id })) });
+    }
+    if (url === `${bytePlus.baseUrl}/models`) {
+      return Response.json({ data: [bytePlus.model, ...bytePlus.standard26].map(id => ({ id })) });
     }
     if (url === 'https://text.example/models') return Response.json({ data: [{ id: 'deepseek-v4.1-flash' }] });
     if (url === 'https://voice.example/models') {
@@ -136,7 +145,7 @@ test('OPEND-7192 native fallback uses this turn’s graph results, including blo
     modelId: 'fixture', content: step === rounds - 1 ? '正在检查画布。' : ' ',
     toolCalls: plan[step++]?.map((spec, index) => ({ id: `call-${step}-${index}`, type: 'function', function: spec })),
   }));
-  const send = () => runtime.sendMessage(project.id, session.id, { content: '只建图，不执行。' });
+  const send = () => runtime.sendMessage(project.id, session.id, { content: '只建图，不执行。', locale: 'zh-CN' });
   const saved = await send();
   const last = saved.messages.at(-1)!;
   assert.equal(step, rounds);
@@ -447,6 +456,39 @@ test('Ark catalog keeps Seedance in video, Seedream in image and Doubao Seed in 
   assert.deepEqual(configured.supportedModes, models[0].supportedModes);
   await service.upsertProvider({ id: providerId, customModels: [{ ...models[0], compatible: undefined, modality: 'text' }] });
   assert.equal((await service.listModels({ providerId }))[0].modality, 'text');
+});
+
+test('BytePlus lists Dreamina Seedance and submits the original model ID with its first frame', async context => {
+  const { service, calls } = await setup(context, [
+    Response.json({ id: 'cgt-byteplus' }), Response.json(success), new Response(mp4),
+  ]);
+  await service.upsertProvider({ id: bytePlus.providerId, baseUrl: bytePlus.baseUrl, apiKey: key });
+  const [flash, ...standard] = await service.listModels({ providerId: bytePlus.providerId, modality: 'video' });
+  assert.ok(isModelAvailable(flash));
+  assert.equal(flash.compatible?.protocol, 'ark-video');
+  assert.deepEqual(flash.capabilities?.resolutions, ['480p', '720p']);
+  assert.deepEqual(standard.map(model => model.id), bytePlus.standard26);
+  for (const model of standard) {
+    assert.ok(isModelAvailable(model));
+    assert.equal(model.compatible?.audioControl, 'toggle');
+    assert.deepEqual(model.capabilities?.resolutions, ['720p', '1080p']);
+  }
+
+  const image = makeValidPng(12, 34, 56);
+  const result = await service.generateVideo({
+    providerId: bytePlus.providerId, model: bytePlus.model, prompt: 'roll', mode: 'image-to-video',
+    image, aspectRatio: '9:16', resolution: '480p', duration: 5, generateAudio: false,
+  });
+  const tasks = `${bytePlus.baseUrl}/contents/generations/tasks`;
+  assert.equal(result.predictionId, 'cgt-byteplus');
+  assert.deepEqual(calls.map(call => [call.method, call.url]), [
+    ['POST', tasks], ['GET', `${tasks}/cgt-byteplus`], ['GET', clip],
+  ]);
+  assert.deepEqual(calls[0].body, {
+    model: bytePlus.model, duration: 5, ratio: 'adaptive', resolution: '480p', generate_audio: false,
+    content: [{ type: 'text', text: 'roll' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${image.toString('base64')}` }, role: 'first_frame' }],
+  });
 });
 
 test('OPEND-7174 MCP normalizes frame handles before saving and keeps references separate', async context => {

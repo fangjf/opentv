@@ -190,7 +190,7 @@ test('test publication lists same-channel changes and rejects a substituted tag 
   const sha = 'a'.repeat(40);
   const run = {
     id: 123, path: '.github/workflows/desktop-candidate.yml', event: 'workflow_dispatch', head_branch: 'v0.1.4-test.1',
-    head_sha: sha, status: 'completed', conclusion: 'success', head_repository: { full_name: repo },
+    run_attempt: 1, head_sha: sha, status: 'completed', conclusion: 'success', head_repository: { full_name: repo },
   };
   const mac = { conclusion: 'success', steps: [{ name: 'Sign and notarize macOS app and DMG', conclusion: 'success' }] };
   const win = { conclusion: 'success', steps: [{ name: 'Verify NSIS installer and every installed Windows executable and DLL', conclusion: 'success' }] };

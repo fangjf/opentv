@@ -16,7 +16,8 @@ function setup(t, message = 'socket hang up', next = Promise.resolve()) {
         this.logger.error('Cannot download differentially, fallback to full download: private');
       } else this.logger.info('Unable to locate previous update.zip for differential download (is this first install?), falling back to full download');
       return { isUpdateAvailable: true, updateInfo: { version: '0.1.6' },
-        downloadPromise: checks === 1 ? Promise.reject(new Error(message)) : next };
+        downloadPromise: !this.autoDownload ? null : checks === 1 ? Promise.reject(new Error(message)) :
+          checks === 2 ? next : Promise.resolve() };
     },
   });
   const updates = createDesktopUpdates({
@@ -46,6 +47,28 @@ test('background retry rechecks once, preserves failure and resets mode', async 
   ]);
   assert.doesNotMatch(JSON.stringify(f.finished()), /private/);
 });
+
+for (const retry of [false, true]) {
+  test('a scheduled check downloads the same version after ' + (retry ? 'exhausting the retry' : 'a permanent failure'), async t => {
+    const second = Promise.withResolvers();
+    const f = setup(t, retry ? 'socket hang up' : 'checksum mismatch', retry ? second.promise : Promise.resolve());
+    await f.updates.check('startup');
+    await advance(t);
+    if (retry) {
+      second.reject(new Error('socket hang up'));
+      await advance(t);
+      await advance(t);
+    }
+    assert.equal(f.count(), retry ? 2 : 1);
+    assert.equal(f.updates.staged, undefined);
+    t.mock.timers.tick(255 * 60_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.updates.staged.target, '0.1.6');
+    assert.deepEqual(f.finished().map(e => [e.outcome, e.download_retry]), [
+      ['failure', false], ...(retry ? [['failure', true]] : []), ['success', false],
+    ]);
+  });
+}
 
 test('a manual check joins the retry and a second failure cannot loop', async t => {
   const next = Promise.withResolvers();

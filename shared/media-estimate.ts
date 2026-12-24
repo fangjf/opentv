@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { isLiteModelId } from './model-presets.ts';
 import {
   connectedImageAssets,
@@ -166,7 +166,8 @@ export function buildMediaEstimateRequest(
   if (node.type !== 'video' || !durationSec || !Number.isSafeInteger(durationSec) || durationSec <= 0) return;
   const incoming = getOrderedIncomingEntries(canvas, node.id);
   const directImageCount = collectDirectImageCount(node, incoming);
-  const videoMode = resolveCanvasVideoMode(canvas, node, directImageCount > 0);
+  const primaryVideo = resolvePrimaryVideoDurationSec(node, incoming, assets);
+  const videoMode = resolveCanvasVideoMode(canvas, node, directImageCount > 0, model, primaryVideo.found);
   if (videoMode === 'lipsync' || videoMode === 'upscale') return;
 
   const base = { ...spec, duration: durationSec, generateAudio: generateAudio ?? false };
@@ -178,7 +179,6 @@ export function buildMediaEstimateRequest(
 
   let inputVideoSeconds: number | undefined;
   if (usesVideoInput) {
-    const primaryVideo = resolvePrimaryVideoDurationSec(node, incoming, assets);
     // Avoid under-quoting video-conditioned modes when the input video or its duration is unknown.
     if (!primaryVideo.found || primaryVideo.durationSec === undefined) return;
     const rounded = Math.ceil(primaryVideo.durationSec);

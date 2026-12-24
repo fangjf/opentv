@@ -8,7 +8,7 @@ import { CANVAS_REVISION_PATTERN, CanvasRevisionConflictError } from '../project
 import { NodeValidationError } from '../workflows/executor.ts';
 import type { McpToolResultPayload } from './tools.ts';
 import type { McpRetryAction } from '../tracking-inputs.ts';
-import { MissingProviderCredentialsError } from '../providers/errors.ts';
+import { MediaNodeBusyError, MissingProviderCredentialsError } from '../providers/errors.ts';
 
 const checkJob = 'Check the job and provider status before submitting again. Do not retry automatically.';
 const cancelled = 'Stopped locally. Charges may still apply. ' + checkJob;
@@ -32,6 +32,7 @@ export function rejectedInputImage(error: unknown) {
 }
 
 export function mutationMessage(error: unknown, action: McpRetryAction, importing: boolean): string {
+  if (error instanceof MediaNodeBusyError && error.needsChoice) return error.message;
   if (action === 'cancelled') return importing ? 'Import stopped. Check project assets before importing again.' : cancelled;
   if (rejectedInputImage(error)) return inputImageMessage;
   if (action === 'fix_input') return 'Invalid arguments. Check the tool input schema.';

@@ -65,7 +65,7 @@ export function isLocalModelId(modelId: string): boolean {
 
 function isNonAccountModelId(modelId: string): boolean {
   const trimmed = modelId.trim();
-  return isLocalModelId(trimmed) || /^(?:fal:|wavespeed:)/i.test(trimmed);
+  return isLocalModelId(trimmed) || /^(?:fal:|wavespeed:|imagineart:)/i.test(trimmed);
 }
 
 // Plain text and manually authored shots don't need inference. Leave other providers' pins alone.

@@ -16,7 +16,16 @@
   overflow-wrap: anywhere;
 }
 
-.otv-login-notice a {
+.otv-login-notice .otv-login-reopen {
+  height: auto;
+  min-height: 0;
+  gap: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--otv-accent);
+  font: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   vertical-align: middle;

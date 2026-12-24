@@ -744,7 +744,7 @@ describe('Native agent workflow completion & truncation recovery', () => {
       });
 
       await agentRuntime.startTurn(project.id, session.id, {
-        content: '制作国风漫剧《赛博长安》',
+        content: '制作国风漫剧《赛博长安》', locale: 'zh-CN',
         agentId: 'opentv-native',
         modelId: 'opendesign:claude-sonnet-5.5',
         permissionMode: 'auto',
@@ -918,8 +918,11 @@ describe('Native agent workflow completion & truncation recovery', () => {
       // Case A: auto mode premature commentary stop mid-plan -> nudged once -> creates workflow
       const { project: projA, canvas: canvasA } = await store.createProject({ name: 'Case A Nudge' });
       let callsA = 0;
-      (providers as unknown as { generateText: () => Promise<unknown> }).generateText = async () => {
+      let continuation = '';
+      type Request = { messages: Array<{ content: string | null }> };
+      (providers as unknown as { generateText: (request: Request) => Promise<unknown> }).generateText = async request => {
         callsA += 1;
+        if (callsA === 3) continuation = request.messages.at(-1)?.content ?? '';
         if (callsA === 1) {
           return {
             content: '制定计划。',
@@ -996,7 +999,7 @@ describe('Native agent workflow completion & truncation recovery', () => {
         permissionMode: 'auto',
       });
       await agentRuntime.startTurn(projA.id, sessA.id, {
-        content: '帮我制作短片',
+        content: '帮我制作短片', locale: 'en-US',
         agentId: 'opentv-native',
         modelId: 'deepseek-chat',
         mode: 'auto',
@@ -1011,6 +1014,7 @@ describe('Native agent workflow completion & truncation recovery', () => {
       }
       assert.equal(doneA?.state, 'idle');
       assert.equal(callsA, 4);
+      assert.match(continuation, /unfinished steps.*batch_build_workflow.*opentv-choice-card/);
       const updatedCanvasA = await store.getCanvas(projA.id, canvasA.id);
       assert.equal(updatedCanvasA.nodes.length, 2);
 

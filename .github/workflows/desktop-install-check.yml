@@ -142,9 +142,11 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN/jobs?per_page=100" > jobs.json
             node --input-type=module <<'JS'
           import { candidateCommit } from './scripts/release/prepare-draft.ts';
+          import { checkRerunArtifacts, releaseApi } from './scripts/release/evidence.ts';
           import run from './run.json' with { type: 'json' };
           import result from './jobs.json' with { type: 'json' };
           candidateCommit(run, process.env.GITHUB_REPOSITORY, process.env.CANDIDATE_RUN);
+          checkRerunArtifacts(run, releaseApi(process.env.GITHUB_REPOSITORY));
           if (run.head_branch !== process.env.GITHUB_REF_NAME ||
               (process.env.GITHUB_REF_TYPE === 'tag' && run.head_sha !== process.env.GITHUB_SHA)) {
             throw new Error('Expected a candidate for this ref');

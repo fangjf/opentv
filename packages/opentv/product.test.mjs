@@ -217,6 +217,10 @@ test('entry CSS keeps Stage3D and shared balance cards while loading route-speci
   assert.match(css, /\.otv-stage3d-chip/);
   assert.match(css, /\.otv-kpi-strip\b/);
   assert.match(css, /\.otv-kpi-cell\b/);
+  assert.match(css, /\.otv-announcement-content\b/);
+  assert.match(css, /\.otv-route-panel-skeleton\b/);
+  assert.match(css, /\.otv-skeleton-line\b/);
+  assert.doesNotMatch(css, /\.otv-campaign-(?:banner|dialog)\b|\.otv-skel-canvas\b/);
   assert.doesNotMatch(css, /\.adp-root\b|\.otv-sc-nav\b|\.otv-usage-project-filters\b/);
 });
 

@@ -1,0 +1,14 @@
+{
+  "balance": {
+    "zh": "{provider} 账户余额不足，请前往对应平台充值或切换其他模型",
+    "en": "Insufficient balance on {provider}. Top up there or switch models."
+  },
+  "order": {
+    "zh": "ImagineArt 可能已扣费，请先核对原订单，避免重复下单。",
+    "en": "ImagineArt may already have charged you. Check the original order before placing another one."
+  },
+  "lookup": {
+    "zh": "重试此节点只会查询 ImagineArt 原订单，不会重新下单。",
+    "en": "Retrying this node checks the same generation on ImagineArt. It does not submit a new one."
+  }
+}

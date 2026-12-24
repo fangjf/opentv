@@ -1,5 +1,5 @@
 import { unlink } from 'node:fs/promises';
-import { z } from 'zod';
+import * as z from 'zod';
 import { managedConfigPath, readConfigBytes, writePrivateConfig } from './providers/private-config.ts';
 
 export const PENDING_RECHARGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;

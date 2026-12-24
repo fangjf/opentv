@@ -42,9 +42,10 @@ async function fixture(opts: {
   failedReview?: boolean; partial?: boolean; videoModel?: string;
   retake?: 'accepted' | 'kept' | 'failed' | 'story' | 'empty';
   tracker?: OpenTvTracker;
+  orderDuringReview?: boolean | 'retired';
   videoCosts?: { initial: number; retake?: number };
 } = {}) {
-  const store = new ProjectStore(dir);
+  const store = new ProjectStore(dir, {}, opts.orderDuringReview === undefined ? undefined : { OPENTV_MEDIA_BATCHES: '1' });
   const { project, canvas } = await store.createProject({
     name: 'integration', tags: ['adaptation'],
     adaptationMeta: { sourceAnalysisId: 'source', sourceTitle: 'title', runId: 'test' },
@@ -109,6 +110,19 @@ async function fixture(opts: {
       const final = Array.isArray(JSON.parse(brief));
       calls.push(final ? 'film' : 'continuity');
       reviews.push({ brief, duration: durationSec, video: input.video });
+      if (final && opts.orderDuringReview && !calls.includes('retake1')) {
+        const order = {
+          id: 'other-job', taskId: '', accountHash: 'member', canvasId: canvas.id, nodeId: ids[1],
+          status: 'pending' as const,
+          batch: { id: 'other', key: 'other-b0-r0', total: 1, index: 0, attempt: 0,
+            inputFingerprint: 'prior', requestFingerprint: 'request', firstSubmittedAt: Date.now() },
+          take: { id: 'other', createdAt: project.createdAt, modelId: videoModel, prompt: 'shot' },
+        };
+        await store.addProjectCost(project.id, 0, order);
+        const failure = { ...order, taskId: 'task', status: 'failed' as const, actualCostUsd: 0.26 };
+        await store.addProjectCost(project.id, 0, failure);
+        if (opts.orderDuringReview === 'retired') await store.supersedeVideoBatch(project.id, failure, 'replacement');
+      }
       if (final && opts.retake === 'accepted' && calls.includes('retake1')) return '{"status":"passed","issues":[]}';
       if (final && opts.retake === 'story') return JSON.stringify({ issues: [{ ...issue, kind: 'story' }] });
       if (opts.failedReview) throw new Error('review offline');
@@ -267,5 +281,18 @@ test('accepted account retakes preserve the dispatch provider and restore unknow
     assert.equal(editor.takeHistory![1].providerId, undefined);
     assert.equal((await f.selectVideo(0)).node.data.lastCostUsd, 0.32);
     assert.equal((await f.selectVideo(1)).node.data.lastCostUsd, retake);
+  }
+});
+
+test('automatic retake checks the latest video order after the film review', media, async () => {
+  const blocked = await fixture({ retake: 'accepted', orderDuringReview: true });
+  const reason = await blocked.run([...ids, editorId]).then(() => '', (e: Error) => e.message);
+  assert.match(reason, /on the node/, blocked.calls.join(','));
+  assert.deepEqual(blocked.calls.filter(call => call.startsWith('retake')), []);
+  for (const orderDuringReview of [false, 'retired'] as const) {
+    const clear = await fixture({ retake: 'accepted', orderDuringReview });
+    await clear.run([...ids, editorId]);
+    assert.deepEqual(clear.calls.filter(call => call.startsWith('retake')), ['retake1']);
+    assert.ok(clear.videos[1].idempotencyKey?.endsWith(':retake:' + ids[1]));
   }
 });

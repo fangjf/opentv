@@ -2060,8 +2060,8 @@ test('all standalone sign-in entry points share manual authorization, cancellati
     await page.click(selector(id));
   };
   const pending = async () => {
-    const link = await page.waitForSelector('a[data-testid="login-manual"]', { visible: true });
-    assert.equal(await link!.evaluate(el => (el as HTMLAnchorElement).href), 'https://open-design.ai/mock');
+    const button = await page.waitForSelector('button[data-testid="login-manual"]', { visible: true });
+    assert.equal(await button!.evaluate(el => el.hasAttribute('href')), false);
     assert.equal(await page.evaluate(() => document.documentElement.dataset.loginOpen), undefined);
     assert.ok(await page.$('[data-state="pending"] [data-testid="login-cancel"]:enabled'));
     assert.ok(await page.$('[data-testid="login-copy"]:enabled'));

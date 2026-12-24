@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { hostedApiPrefix, standaloneApiPrefix } from '../../shared/api-prefix.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
 import { sanitizeProviderErrorMessage } from '../../shared/provider-errors.ts';

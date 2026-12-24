@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
+import * as z from 'zod';
 import { DEFAULT_MIN_CUSTOM_USD, MAX_CUSTOM_RECHARGE_USD } from '../shared/prism-pricing.ts';
 import type { PendingRechargeRecord } from './pending-recharge-store.ts';
 import { httpOrigin } from './request-guard.ts';

@@ -13,7 +13,7 @@ export function isManualCompatibleModel(model: ModelDescriptor): boolean {
 
 export { sameCompatibleGateway, runwayFrameCapabilities, unsupportedRunwayRatio } from './compatible-declarations.ts';
 
-const seedanceId = /^(?:doubao-)?seedance(?:[-.]|$)/i;
+const seedanceId = /^(?:(?:doubao|dreamina)-)?seedance(?:[-.]|$)/i;
 
 export function isSeedanceModel(model: string): boolean {
   return model.trim().replace(/^opendesign:/i, '').split('/').some(part => seedanceId.test(part));
@@ -22,7 +22,7 @@ export function isSeedanceModel(model: string): boolean {
 export function isArkProvider(providerId: string, baseUrl: string): boolean {
   const endpoint = URL.parse(baseUrl);
   return /^(?:volcengine-)?ark(?:-|$)/i.test(providerId) ||
-    Boolean(endpoint && /^ark\.[\w-]+\.volces\.com$/i.test(endpoint.hostname));
+    Boolean(endpoint && /^ark\.[\w-]+\.(?:volces|bytepluses)\.com$/i.test(endpoint.hostname));
 }
 
 export function requiresCompatibleKey(id: string, baseUrl = ''): boolean {
@@ -123,7 +123,7 @@ export function compatibleVideoProtocol(providerId: string, baseUrl: string, mod
 }
 
 export function isArkMediaModel(type: string, model: string): boolean {
-  return (type === 'video' && /^doubao-seedance-/i.test(model)) ||
+  return (type === 'video' && /^(?:doubao|dreamina)-seedance-/i.test(model)) ||
     (type === 'image' && /^doubao-seedream-/i.test(model));
 }
 

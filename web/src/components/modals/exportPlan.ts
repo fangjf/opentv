@@ -81,7 +81,7 @@ export function resolveDefaultExportAspectRatio(
 }
 
 export function exportPlan(nodes: CanvasNode[], canvas?: CanvasDocument, editorId?: string) {
-  const plan = editorId ? connectedSources(canvas, editorId) : canvasSources(nodes);
+  const plan = editorId ? connectedSources(canvas, editorId) : canvasSources(nodes, false, canvas?.edges);
   const { sources, audioAssets, missingNodes } = plan;
   const stills = sources.every(a => a.kind === 'image');
   const duration = sources.reduce((sum, a) => sum + (a.kind === 'image' ? 3 : a.durationSec ?? 0), 0);

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 export { normalizeNodeStylePresets } from '../../shared/node-presets.ts';
 
 export const STYLE_PRESETS_SCHEMA = z

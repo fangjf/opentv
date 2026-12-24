@@ -1,7 +1,7 @@
 import { useI18n } from '../../store/useI18n';
 import { ModalDialog, ModalTitle } from './ModalDialog';
 import { animateSpinner } from '@/utils/animateSpinner';
-import { formatUserError, scultaOutputError } from '@/utils/errorDisplay';
+import { formatUserError, scultaOutputError, scultaSetupIssue } from '@/utils/errorDisplay';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
 import RiCheckboxCircleLine from 'open-design-ui/icons/checkbox-circle-line';
@@ -73,7 +73,10 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
 
   const isZh = locale === 'zh-CN';
 
+  const headerRef = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<ScultaStatus | null>(null);
+  const [buildIssue, setBuildIssue] = useState<ScultaStatus['issue']>();
+  const issue = buildIssue ?? status?.issue;
   const [presets, setPresets] = useState<ScultaPreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>('');
 
@@ -88,9 +91,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
   const [buildError, setBuildError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<ScultaBuildResult | null>(null);
 
-  const [activeGlbPath, setActiveGlbPath] = useState<string | null>(
-    initialAssetPath ?? null,
-  );
+  const [activeGlbPath, setActiveGlbPath] = useState<string | null>(initialAssetPath ?? null);
   const [lightingPreset, setLightingPreset] = useState<GlbLightingPreset>('studio');
   const [showGrid, setShowGrid] = useState(true);
   const [activeCameraLabel, setActiveCameraLabel] = useState<GlbCameraPreset>('iso');
@@ -113,8 +114,6 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
   }, [project, projectAssets]);
 
   const t = useI18n();
-
-  // Fetch Sculta status + presets + project assets on open
   useEffect(() => {
     let cancelled = false;
 
@@ -139,13 +138,8 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
       }
     })();
 
-    if (project) {
-      void refreshProjectAssets(project.id);
-    }
-
-    return () => {
-      cancelled = true;
-    };
+    if (project) void refreshProjectAssets(project.id);
+    return () => { cancelled = true; };
   }, [project, refreshProjectAssets]);
 
   // Auto-select initialAssetPath or latest existing GLB if none selected yet
@@ -188,6 +182,20 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
 
     setBuilding(true);
     setBuildError(null);
+    if (issue === 'files') {
+      // fail-open: keep the repair guidance if the status request itself fails.
+      const checked = await api.getScultaStatus().catch(() => null);
+      if (!headerRef.current) return;
+      if (checked) setStatus(checked);
+      if (!checked?.available) {
+        const problem = checked?.issue ?? issue;
+        setBuildIssue(problem);
+        pushToast(t.scultaSetup[problem], 'error');
+        setBuilding(false);
+        return;
+      }
+    }
+    setBuildIssue(undefined);
     try {
       const result = await api.buildSculta3d(project.id, {
         name: modelName.trim() || 'sculta-scene',
@@ -209,11 +217,15 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
       );
     } catch (err) {
       if (err instanceof JobCancelledError) return;
+      setBuildIssue(scultaSetupIssue(err));
       const outputError = scultaOutputError(err, t);
       setBuildError(outputError ?? formatUserError(err, locale));
       pushToast(outputError ?? (isZh ? '3D 建模失败，请检查建模代码' : 'Could not build the 3D model. Check the code.'), 'error');
     } finally {
-      setBuilding(false);
+      // fail-open: a status refresh must not turn a completed build into a failure.
+      const latest = headerRef.current && await api.getScultaStatus().catch(() => null);
+      if (headerRef.current && latest) setStatus(latest);
+      if (headerRef.current) setBuilding(false);
     }
   };
 
@@ -414,7 +426,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
     <ModalDialog onDismiss={closeModal} testId="sculta-studio-modal"
       style={{ maxWidth: 1120, width: '96vw', height: '86vh', maxHeight: 820 }}>
         {/* Header */}
-        <div className="otv-modal-header">
+        <div ref={headerRef} className="otv-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--od-space-10)', minWidth: 0 }}>
             <span className="otv-brand-icon" style={{ width: 26, height: 26 }}>
               <RiBox3Line size={15} />
@@ -427,7 +439,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                 {status && (
                   <span
                     className={`otv-badge ${
-                      status.mode === 'native'
+                      status.mode === 'native' || status.mode === 'bundled'
                         ? 'otv-badge-success'
                         : status.mode === 'npx'
                           ? 'otv-badge-cyan'
@@ -436,7 +448,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                   >
                     <RiCpuLine size={11} />
                     <span>
-                      {status.mode === 'native'
+                      {status.mode === 'bundled' ? t.scultaSetup.ready : status.mode === 'native'
                         ? (isZh ? '建模工具已就绪' : 'Ready')
                         : status.mode === 'npx'
                           ? (isZh ? '首次使用可能下载建模工具' : 'May download modeling tools on first use')
@@ -520,10 +532,11 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                 }}
               >
                 <span>{isZh ? '短剧 / 漫剧一键 3D 预设' : '1-Click 3D Scene Presets'}</span>
-                {status?.mode === 'missing' && (
+                {status?.mode === 'missing' && !issue && (
                   <details><summary>{isZh ? '安装说明' : 'Setup instructions'}</summary>{status.hint}</details>
                 )}
               </div>
+              {issue && <div role="alert">{t.scultaSetup[issue]}</div>}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--od-space-6)' }}>
                 {presets.map((preset) => {
                   const active = selectedPresetId === preset.id;
@@ -646,16 +659,11 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
 
                 <Button
                   type="button"
-                  variant="primary"
+                  variant={issue === 'files' ? 'secondary' : 'primary'}
                   size="md"
-                  disabled={building || !project || status?.mode === 'missing'}
-                  icon={
-                    building ? (
-                      <RiLoader4Line ref={animateSpinner} size={14} className="otv-spin" aria-hidden="true" />
-                    ) : (
-                      <RiPlayLine size={13} aria-hidden="true" />
-                    )
-                  }
+                  disabled={building || !project || (status?.mode === 'missing' && !issue)}
+                  icon={building ? <RiLoader4Line ref={animateSpinner} size={14} className="otv-spin" aria-hidden="true" />
+                    : <RiPlayLine size={13} aria-hidden="true" />}
                   onClick={() => {
                     trackUiClick('stage3d', 'build_scene', {
                       ...(project?.id ? { work_id: project.id } : {}),
@@ -664,15 +672,7 @@ export const ScultaStudioModal: React.FC<ScultaStudioModalProps> = ({
                   }}
                   data-testid="sculta-build-btn"
                 >
-                  <span>
-                    {building
-                      ? isZh
-                        ? '正在生成 3D...'
-                        : 'Building 3D...'
-                      : isZh
-                        ? '生成 3D 并预览'
-                        : 'Build 3D'}
-                  </span>
+                  <span>{building ? (isZh ? '正在生成 3D...' : 'Building 3D...') : (isZh ? '生成 3D 并预览' : 'Build 3D')}</span>
                 </Button>
               </div>
             </div>

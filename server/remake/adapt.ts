@@ -292,7 +292,7 @@ export interface AnalyzeReferenceInput {
 }
 
 export interface DraftAdaptScriptInput {
-  videoModelMode?: 'auto' | 'fixed';
+  locale?: string; videoModelMode?: 'auto' | 'fixed';
   runId?: string;
   videoModel?: string;
   analysisId: string;
@@ -310,7 +310,7 @@ export interface RegenerateSuggestionsInput {
 }
 
 export interface BuildAdaptWorkflowInput {
-  videoModelMode?: 'auto' | 'fixed';
+  locale?: string; videoModelMode?: 'auto' | 'fixed';
   autoFilmReview?: boolean;
   autoRetake?: boolean;
   directVideo?: boolean;
@@ -1126,8 +1126,8 @@ export class AdaptService {
       result = await this.generate(messages, SCRIPT_MODEL_CANDIDATES, 16384);
     }
     const { data, modelUsed } = result;
-
-    const adaptedTitle = asString(data.adaptedTitle, chosenSuggestion?.title || `改编 · ${analysis.sourceTitle}`);
+    const names = await this.store.creationNames(input.locale);
+    const adaptedTitle = asString(data.adaptedTitle, chosenSuggestion?.title || `${names.adapt.title} · ${analysis.sourceTitle}`);
     const logline = asString(data.logline, chosenSuggestion?.hookPitch || analysis.logline);
 
     const rawChars = Array.isArray(data.characters) ? data.characters : [];
@@ -1136,7 +1136,7 @@ export class AdaptService {
       .slice(0, 6)
       .map((c, idx) => ({
         id: asString(c.id, `c${idx + 1}`),
-        name: asString(c.name, `新角色 ${idx + 1}`),
+        name: asString(c.name, `${names.newCharacter} ${idx + 1}`),
         role: asString(c.role, idx === 0 ? '主角' : '配角'),
         ...(asString(c.sourceCharacterName)
           ? { sourceCharacterName: asString(c.sourceCharacterName) }
@@ -1154,7 +1154,7 @@ export class AdaptService {
     if (!characters.length) {
       characters.push({
         id: 'c1',
-        name: '主角',
+        name: names.adapt.lead,
         role: '主角',
         ...(analysis.characters[0]?.name ? { sourceCharacterName: analysis.characters[0].name } : {}),
         description: logline,
@@ -1169,7 +1169,7 @@ export class AdaptService {
       .slice(0, 4)
       .map((s, idx) => ({
         id: asString(s.id, `s${idx + 1}`),
-        name: asString(s.name, `核心场景 ${idx + 1}`),
+        name: asString(s.name, `${names.adapt.location} ${idx + 1}`),
         description: asString(s.description, '主线冲突场景'),
         visualPrompt: asString(
           s.visualPrompt,
@@ -1180,7 +1180,7 @@ export class AdaptService {
     if (!scenes.length) {
       scenes.push({
         id: 's1',
-        name: '主舞台场景',
+        name: names.adapt.main,
         description: '主要场景',
         visualPrompt: 'Establishing view of the main location, no people or text. ' + logline,
       });
@@ -1203,7 +1203,7 @@ export class AdaptService {
             : defaultTensionForStage(stage);
         return {
           index: idx + 1,
-          title: asString(s.title, `第 ${idx + 1} 镜`),
+          title: asString(s.title, names.adapt.shot.replace('{}', String(idx + 1))),
           sceneId: sceneIdSet.has(sceneId) ? sceneId : scenes[0].id,
           ...(s.handoff === 'reset' || s.handoff === 'continue' || s.handoff === 'reverse'
             ? { handoff: s.handoff as AdaptedShotSpec['handoff'] } : {}),
@@ -1356,8 +1356,8 @@ export class AdaptService {
       throw new RemakeError(400, 'AUDIO_UNSUPPORTED', '当前视频模型未声明支持原声，请选择独立配音或更换视频模型。');
     }
     const audioSyncMode = input.audioSyncMode ?? (native ? 'native' : 'tts');
-
-    const adaptedTitle = draft.adaptedTitle || chosenSuggestion?.title || `改编 · ${analysis.sourceTitle}`;
+    const names = await this.store.creationNames(input.locale);
+    const adaptedTitle = draft.adaptedTitle || chosenSuggestion?.title || `${names.adapt.title} · ${analysis.sourceTitle}`;
     const logline = draft.logline || chosenSuggestion?.hookPitch || analysis.logline;
     const modelUsed = draft.modelUsed;
     const characters = draft.characters;
@@ -1412,7 +1412,7 @@ export class AdaptService {
       kind: projectKind,
       aspectRatio,
       tags: ['adaptation', '爆款改编', draft.genreTag || chosenSuggestion?.genreTag || '短剧改编'],
-      initialCanvasName: '改编工作流画布',
+      initialCanvasName: names.adapt.canvas, locale: names.locale,
     });
     this.tracker?.trackWorkCreated({
       workId: project.id,
@@ -1470,7 +1470,7 @@ export class AdaptService {
       type: 'text',
       position: { x: 60, y: 80 },
       data: {
-        label: '原片拆解与改编策划',
+        label: names.adapt.plan,
         nodeType: 'text',
         status: 'completed',
         prompt: briefMarkdown,
@@ -1513,7 +1513,7 @@ export class AdaptService {
         type: 'image',
         position: { x: 460, y: 60 + idx * 310 },
         data: {
-          label: `角色定妆 · ${c.name}`,
+          label: `${names.adapt.character} · ${c.name}`,
           nodeType: 'image',
           status: lockedRef ? 'completed' : 'idle',
           model: imageModel,
@@ -1522,7 +1522,7 @@ export class AdaptService {
           ...(lockedRef ? { outputAssets: [lockedRef] } : {}),
         },
       });
-      link(scriptNodeId, nodeId, '角色设定');
+      link(scriptNodeId, nodeId, names.adapt.cast);
       entities.push({
         id: c.id,
         name: c.name,
@@ -1544,7 +1544,7 @@ export class AdaptService {
         type: 'image',
         position: { x: 460, y: sceneStartY + idx * 290 },
         data: {
-          label: `场景设定 · ${s.name}`,
+          label: `${names.adapt.scene} · ${s.name}`,
           nodeType: 'image',
           status: 'idle',
           model: imageModel,
@@ -1552,7 +1552,7 @@ export class AdaptService {
           prompt: s.visualPrompt,
         },
       });
-      link(scriptNodeId, nodeId, '场景设定');
+      link(scriptNodeId, nodeId, names.adapt.scene);
       entities.push({
         id: s.id,
         name: s.name,
@@ -1612,7 +1612,7 @@ export class AdaptService {
         type: 'image',
         position: { x: 880, y },
         data: {
-          label: `${sTag} 首帧 · ${shot.title}`,
+          label: `${sTag} ${names.adapt.frame} · ${shot.title}`,
           nodeType: 'image',
           status: 'idle',
           model: imageModel,
@@ -1634,7 +1634,7 @@ export class AdaptService {
         type: 'video',
         position: { x: 1290, y },
         data: {
-          label: `${sTag} 视频 · ${shot.title}`,
+          label: `${sTag} ${names.video} · ${shot.title}`,
           nodeType: 'video',
           status: 'idle',
           model: videoModel,
@@ -1652,7 +1652,7 @@ export class AdaptService {
       type: 'script',
       position: { x: 60, y: 420 },
       data: {
-        label: `改编分镜剧本（${shots.length} 镜）`,
+        label: names.adapt.script.replace('{}', String(shots.length)),
         nodeType: 'script',
         status: 'completed',
         model: modelUsed,
@@ -1663,14 +1663,14 @@ export class AdaptService {
         scriptShots,
       },
     });
-    link(briefNodeId, scriptNodeId, '改编剧本');
+    link(briefNodeId, scriptNodeId, names.adapt.screenplay);
 
     nodes.push({
       id: editorNodeId,
       type: 'editor',
       position: { x: 1720, y: Math.max(120, Math.floor((shots.length * 340) / 2) - 120) },
       data: {
-        label: `改编成片 · ${adaptedTitle}`,
+        label: `${names.adapt.cut} · ${adaptedTitle}`,
         nodeType: 'editor',
         status: 'idle',
         fps: 24,
@@ -1683,7 +1683,7 @@ export class AdaptService {
       autoFilmReview: input.autoFilmReview ?? true,
       autoRetake: input.autoFilmReview !== false && input.autoRetake === true,
       ...(directVideo && { directVideo }),
-    }, video);
+    }, video, names.voiceover);
     await this.store.updateProject(project.id, { entities });
     const { canvas: updatedCanvas } = await this.store.mutateCanvas(project.id, canvas.id, () => ({
       meta: null,

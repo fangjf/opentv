@@ -1,6 +1,6 @@
 // Error responses may be arbitrarily large or never terminate. Never retain more
 // than the small JSON envelope needed for provider error classification.
-export async function readErrorBody(response: Response): Promise<unknown> {
+export async function readErrorBody(response: Response, options?: { allowText: boolean }): Promise<unknown> {
   const reader = response.body?.getReader();
   if (!reader) return;
   const bytes = new Uint8Array(4096);
@@ -13,7 +13,12 @@ export async function readErrorBody(response: Response): Promise<unknown> {
       bytes.set(part, size);
       size += part.length;
     }
-    return JSON.parse(new TextDecoder().decode(bytes.subarray(0, size)));
+    const text = new TextDecoder().decode(bytes.subarray(0, size));
+    try {
+      return JSON.parse(text);
+    } catch {
+      return options?.allowText && !/^\s*</.test(text) ? text : undefined;
+    }
   } catch {
     return undefined;
   } finally {

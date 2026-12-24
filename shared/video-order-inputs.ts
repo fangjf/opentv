@@ -5,6 +5,10 @@ import type { CanvasDocument, CanvasNode, ProjectMetadata, VideoOrder } from './
 type ProjectInputs = Pick<ProjectMetadata, 'aspectRatio' | 'entities'>;
 
 declare module './types.ts' {
+  interface CanvasNodeData {
+    videoOrderCheck?: { orderId: string; jobId: string };
+  }
+
   interface VideoOrder {
     /** Request settings at submission. See `videoOrderInputKey`. */
     inputKey?: string;
@@ -12,8 +16,28 @@ declare module './types.ts' {
      * This order stays recoverable, but runs no longer check it and its video
      * does not replace the newer result. */
     supersededBy?: string;
+    batch?: {
+      id: string;
+      index: number;
+      total: number;
+      attempt: number;
+      key: string;
+      inputFingerprint: string;
+      requestFingerprint: string;
+      firstSubmittedAt: number;
+      requestBody?: string;
+      replaces?: string;
+      awaitingDelivery?: boolean;
+    };
     replacementAttempts?: Record<string, string>;
   }
+}
+
+export const VIDEO_REPLAY_WINDOW_MS = 86_400_000;
+
+export function expiredVideoSubmission(order: VideoOrder) {
+  return Boolean(order.batch && !order.taskId && order.status === 'pending' &&
+    Date.now() - order.batch.firstSubmittedAt >= VIDEO_REPLAY_WINDOW_MS);
 }
 
 // The order a run checks for this node. A superseded order stays recoverable
@@ -23,7 +47,13 @@ export function outstandingVideoOrder(project: Pick<ProjectMetadata, 'videoOrder
     !order.supersededBy && (order.status === 'pending' || order.status === 'succeeded'));
 }
 
-type OrderInputs = Pick<VideoOrder, 'compatible' | 'inputKey'> & { take: Pick<VideoOrder['take'], 'modelId' | 'mode'> };
+// A workflow can wait on an earlier receipt after the checking job has expired.
+export function videoOrderOwner(order: VideoOrder, data: CanvasNode['data']) {
+  const check = data.videoOrderCheck;
+  return check?.orderId === order.id ? check.jobId : order.jobId ?? order.id;
+}
+
+type OrderInputs = Pick<VideoOrder, 'compatible' | 'inputKey'> & Partial<Pick<VideoOrder, 'taskId' | 'waitTimedOut'>> & { take: Pick<VideoOrder['take'], 'modelId' | 'mode'> };
 
 export function isVideoEditOrder(order?: OrderInputs) {
   return order?.compatible?.protocol === 'openai-videos' && order.take?.mode === 'video-to-video';
@@ -89,6 +119,8 @@ export function videoOrderInputsChanged(
   canvas: CanvasDocument | undefined,
   node: CanvasNode,
 ): boolean {
+  // The client receives a reconciliation hint instead of the private batch.
+  if (order.taskId === '' && order.waitTimedOut === 'needs_reconciliation') return true;
   if (order.compatible && node.data.providerId && node.data.providerId !== order.compatible.providerId) return true;
   if (order.inputKey) return order.inputKey !== videoOrderInputKey(project, canvas, node, isVideoEditOrder(order));
   const current = modelKey(node.data.model);

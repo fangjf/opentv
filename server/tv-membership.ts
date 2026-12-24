@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { Hono } from 'hono';
 import { endpoints } from '../shared/api-environment.ts';
 import { resolvePricingPrismEnv, toPrismPricingLocale } from '../shared/prism-pricing.ts';

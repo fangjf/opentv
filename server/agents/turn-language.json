@@ -1,0 +1,6 @@
+{
+  "attachmentPrompts": [
+    { "text": "请查看并处理我上传的文件（{files}）。", "separator": "、" },
+    { "text": "Please inspect and work with my attached file(s): {files}.", "separator": ", " }
+  ]
+}

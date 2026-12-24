@@ -484,6 +484,24 @@ describe('Workbenches, Timeline & 3D Scene Builder Tests', () => {
       ['s1'],
     );
 
+    for (const tiny of [
+      { ...timeline.clips[1], durationSec: 0.1 },
+      { ...timeline.clips[1], durationSec: 0.2, trimStartSec: 1, trimEndSec: 1.2, speed: 2 },
+    ]) {
+      const next = { ...timeline.clips[1], id: 'v3', startSec: tiny.startSec + tiny.durationSec };
+      const shortTimeline = { ...timeline, clips: [timeline.clips[0], tiny, next] };
+      for (const clip of [tiny, next]) {
+        const { video } = findActiveClipsAtTime(shortTimeline, clip.startSec + 0.05);
+        assert.equal(video.activeClip?.id, clip.id);
+        assert.equal(video.transitionType, 'none');
+        assert.equal(video.outgoingClip, null);
+      }
+    }
+
+    const fast = { ...timeline.clips[1], durationSec: 0.2, trimStartSec: 1, trimEndSec: 1.4, speed: 2 };
+    const fastTimeline = { ...timeline, clips: [timeline.clips[0], fast] };
+    assert.equal(findActiveClipsAtTime(fastTimeline, 4.05).video.transitionType, 'dissolve');
+
     // Past transition window
     const afterTrans = findActiveClipsAtTime(timeline, 5.5);
     assert.equal(afterTrans.video.activeClip?.id, 'v2');

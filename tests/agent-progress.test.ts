@@ -179,7 +179,7 @@ test('native step limit keeps the user turn and completed work visible without d
     name === 'run_node' ? generated : { node: { id: 'shot-b', data: { prompt: 'x'.repeat(3600) } } });
   const content = '保留旁白。请给第二镜加雨，其他不变。';
   approveSimulatedActions(runtime, project.id, session.id);
-  const saved = await runtime.sendMessage(project.id, session.id, { content });
+  const saved = await runtime.sendMessage(project.id, session.id, { content, locale: 'zh-CN' });
   assert.equal(step, 10);
   assert.equal(afterReduction[0].role, 'system');
   assert.equal(afterReduction[1].role, 'user');

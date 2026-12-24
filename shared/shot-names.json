@@ -1,0 +1,6 @@
+{
+  "en-US": {"shot": "Shot", "image": "Image", "video": "Video", "voiceover": "Voiceover", "edit": "Final Edit", "views": "Character Views", "asset": "Text Asset", "demo": "Voice Drama Demo", "board": "Shot", "newCharacter": "New Character"},
+  "zh-CN": {"shot": "镜头", "image": "画面", "video": "视频", "voiceover": "配音", "edit": "成片剪辑合成", "views": "角色三视图", "asset": "文本素材", "demo": "语音短剧演示", "board": "分镜", "newCharacter": "新增角色"},
+  "ja-JP": {"shot": "カット", "image": "画像", "video": "動画", "voiceover": "吹き替え", "edit": "最終編集", "views": "キャラクター三面図", "asset": "テキスト素材", "demo": "音声ドラマのデモ", "board": "カット", "newCharacter": "新しいキャラクター"},
+  "ko-KR": {"shot": "샷", "image": "이미지", "video": "동영상", "voiceover": "더빙", "edit": "최종 편집", "views": "캐릭터 삼면도", "asset": "텍스트 자료", "demo": "음성 드라마 데모", "board": "샷", "newCharacter": "새 캐릭터"}
+}

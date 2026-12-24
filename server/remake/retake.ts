@@ -1,3 +1,4 @@
+import { MediaNodeBusyError } from '../providers/errors.ts';
 import { GenerationTrace } from '../generation-tracking.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -98,11 +99,18 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
     return nodes;
   };
   const dir = await mkdtemp(path.join(tmpdir(), 'opentv-retake-'));
+  let release: (() => void) | undefined;
   try {
-    report('正在补拍第 ' + shotNumber + ' 段，原片仍保留…');
+    // The workflow released this shot before reviewing the assembled film.
+    if (store.mediaBatches) {
+      const media = await import('../workflows/media-batches.ts');
+      await store.claimVideoNodes(project.id, p => { release = media.reserveMediaNode(p.rootDir, canvas.id, video.id); });
+      media.requireClearMedia(await store.getProject(project.id), canvas.id, video);
+    }
+    report(`progress.retake:${shotNumber}`);
     await check();
     const trace = new GenerationTrace(opts.tracker, {
-      workId: project.id,
+      workId: project.id, canvasId: canvas.id, nodeId: video.id,
       chatId: opts.tracking?.chatId,
       turnId: opts.tracking?.turnId,
       nodeType: 'video',
@@ -146,7 +154,7 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
     }
     if (!probe.hasVideo || !probe.hasAudio || !probe.durationSec ||
         Math.abs(probe.durationSec - clip.durationSec) > 0.25) return keep('kept');
-    report('正在审片，核对补拍前后衔接…');
+    report('progress.reviewRetake');
     const finishExport = opts.tracker?.startExport({
       workId: project.id, exportKind: 'video_stitch', caller: opts.tracking?.caller, ctx: opts.tracking?.ctx,
     });
@@ -188,11 +196,13 @@ export async function repairOnce(opts: RetakeOptions): Promise<CanvasNode[] | un
     appendTake(newEditor, final, '', 0);
     newEditor.data.adaptFilmReview = { ...checked, assetId: final.id, retake: { shotNumber, outcome: 'accepted' } };
     return nodes;
-  } catch {
+  } catch (error) {
+    if (error instanceof MediaNodeBusyError) throw error;
     signal.throwIfAborted();
     await check();
     return keep('failed');
   } finally {
+    release?.();
     await rm(dir, { recursive: true, force: true });
   }
 }

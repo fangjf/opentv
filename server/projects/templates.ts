@@ -432,7 +432,7 @@ export function getTemplatesFilePath(): string {
   );
 }
 
-function buildRemixDirectorNode(template: WorkflowTemplate): CanvasNode {
+function buildRemixDirectorNode(template: WorkflowTemplate, director: string): CanvasNode {
   const parts: string[] = [];
   if (template.creationPrompt?.trim()) {
     parts.push(template.creationPrompt.trim());
@@ -453,7 +453,7 @@ function buildRemixDirectorNode(template: WorkflowTemplate): CanvasNode {
     type: 'director',
     position: { x: 160, y: 160 },
     data: {
-      label: `AI 导演台 · ${template.name}`.slice(0, 60),
+      label: `${director} · ${template.name}`.slice(0, 60),
       nodeType: 'director',
       status: 'idle',
       prompt: parts.join('\n\n'),
@@ -463,9 +463,9 @@ function buildRemixDirectorNode(template: WorkflowTemplate): CanvasNode {
   };
 }
 
-async function cloneAndRemapTemplateGraph(template: WorkflowTemplate, providers?: ProviderService, aspectRatio = template.aspectRatio) {
+async function cloneAndRemapTemplateGraph(template: WorkflowTemplate, director: string, providers?: ProviderService, aspectRatio = template.aspectRatio) {
   if (template.nodes.length === 0) {
-    const directorNode = buildRemixDirectorNode(template);
+    const directorNode = buildRemixDirectorNode(template, director);
     const routing = providers ? await loadGraphModels(providers, [{ ...directorNode.data, type: directorNode.type }]) : undefined;
     routing?.bind(directorNode.type, directorNode.data, true, true);
     return { nodes: [directorNode], edges: [] as CanvasEdge[], ...routing?.report([directorNode]) };
@@ -481,10 +481,11 @@ async function cloneAndRemapTemplateGraph(template: WorkflowTemplate, providers?
     const newId = `node-${randomUUID().slice(0, 8)}`;
     idMap.set(node.id, newId);
     const clonedData = structuredClone(node.data);
+    if (template.builtin && template.id === 'tpl-short-drama-9x16' && node.type === 'director') clonedData.label = director;
     if (!isWorkflowSource(template, node)) clonedData.status = 'idle';
-    for (const key of ['imageMask', 'videoUpscaleUrl', 'referenceLinks']) delete clonedData[key];
-    delete clonedData.lastJobId;
-    delete clonedData.errorMessage;
+    for (const key of ['imageMask', 'videoUpscaleUrl', 'referenceLinks', 'lastJobId', 'videoOrderCheck', 'errorMessage']) {
+      delete clonedData[key];
+    }
     // A/B comparisons need distinct video families even when only one alternative exists.
     const compare = template.id === 'tpl-ab-compare-h3-happywan' && node.type === 'video';
     routing?.bind(node.type, clonedData, !compare, !compare);
@@ -721,10 +722,9 @@ export class TemplateStore {
     template: WorkflowTemplate;
     blockedNodes?: BlockedNode[];
   }> {
-    const template = await this.getTemplate(templateId, { locale: opts.locale });
-    if (!template) {
-      throw new Error(`Template not found: ${templateId}`);
-    }
+    const names = await projectStore.creationNames(opts.locale);
+    const template = await this.getTemplate(templateId, { locale: names.locale });
+    if (!template) throw new Error(`Template not found: ${templateId}`);
 
     opts.signal?.throwIfAborted();
     if (template.bundleSha256) {
@@ -732,7 +732,7 @@ export class TemplateStore {
       opts.signal?.throwIfAborted();
       opts.onPersist?.();
       let { project, canvas } = await importProjectZip(projectStore, zipBytes, {
-        fromTemplate: true, name: opts.name?.trim() || template.name,
+        fromTemplate: true, locale: names.locale, name: opts.name?.trim() || template.name,
       });
       if (opts.providers) {
         const routing = await loadGraphModels(opts.providers, [], { allowFallbackOnly: true });
@@ -749,7 +749,7 @@ export class TemplateStore {
       return { project: await projectStore.updateProject(project.id, { sourceTemplateId: template.id }), canvas, template };
     }
 
-    const { nodes, edges, ...report } = await cloneAndRemapTemplateGraph(template, opts.providers);
+    const { nodes, edges, ...report } = await cloneAndRemapTemplateGraph(template, names.director, opts.providers);
     opts.signal?.throwIfAborted();
     opts.onPersist?.();
     const kind: ProjectMetadata['kind'] =
@@ -766,7 +766,7 @@ export class TemplateStore {
       kind,
       aspectRatio: template.aspectRatio,
       tags: template.tags,
-      initialCanvasName: '画布 1',
+      locale: names.locale,
       initialNodes: nodes,
       initialEdges: edges,
     });
@@ -784,16 +784,15 @@ export class TemplateStore {
     templateId: string,
     opts: { agentSource?: { canvasId: string; revision: string }; name?: string; locale?: string; providers?: ProviderService; signal?: AbortSignal; onPersist?: () => void } = {},
   ): Promise<{ canvas: CanvasDocument; template: WorkflowTemplate; blockedNodes?: BlockedNode[] }> {
-    const template = await this.getTemplate(templateId, { locale: opts.locale });
-    if (!template) {
-      throw new Error(`Template not found: ${templateId}`);
-    }
+    const names = await projectStore.creationNames(opts.locale);
+    const template = await this.getTemplate(templateId, { locale: names.locale });
+    if (!template) throw new Error(`Template not found: ${templateId}`);
     opts.signal?.throwIfAborted();
     if (template.bundleSha256) {
       const zipBytes = await this.prismCatalog.downloadVerifiedBundle(template, opts.signal);
       opts.signal?.throwIfAborted();
       opts.onPersist?.();
-      let canvas = await importCanvasFromZip(projectStore, projectId, zipBytes, {
+      let canvas = await importCanvasFromZip(projectStore, projectId, zipBytes, { locale: names.locale,
         name: opts.name?.trim() || template.name,
         agentSource: opts.agentSource,
       });
@@ -805,7 +804,7 @@ export class TemplateStore {
       }
       return { canvas, template };
     }
-    const { nodes, edges, ...report } = await cloneAndRemapTemplateGraph(template, opts.providers, (await projectStore.getProject(projectId)).aspectRatio);
+    const { nodes, edges, ...report } = await cloneAndRemapTemplateGraph(template, names.director, opts.providers, (await projectStore.getProject(projectId)).aspectRatio);
     opts.signal?.throwIfAborted();
     opts.onPersist?.();
     const canvas = await projectStore.createCanvas(projectId, {

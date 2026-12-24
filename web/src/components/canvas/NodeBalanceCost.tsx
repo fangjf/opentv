@@ -10,6 +10,7 @@ interface DockPrice {
   scope: string;
   until: number;
   credits: number;
+  count?: number;
 }
 
 const PublishedPrice = createContext<DockPrice | undefined>(undefined);
@@ -27,13 +28,13 @@ export function DockPriceProvider({ children }: { children: ReactNode }) {
 // The selected node's dock owns request matching, cancellation, refresh and expiry.
 export function usePublishDockPrice(nodeId: string, quote?: {
   scope: string; until?: number; credits?: number;
-}) {
+}, count?: number) {
   const publish = useContext(PublishPrice);
   useLayoutEffect(() => {
     if (!publish || !quote?.credits || !quote.until) return;
-    publish({ nodeId, scope: quote.scope, until: quote.until, credits: quote.credits });
+    publish({ nodeId, count, scope: quote.scope, until: quote.until, credits: quote.credits });
     return () => publish(undefined);
-  }, [publish, nodeId, quote]);
+  }, [publish, nodeId, quote, count]);
 }
 
 const creditsPerCent = CREDITS_PER_USD / 100;
@@ -54,7 +55,7 @@ export function NodeBalanceCost({ node }: { node: CanvasNode }) {
   const required = extractRequiredCredits(node.data.errorMessage);
   if (required) return <span>{workspace.rejectedCredits(required)}</span>;
   if (!price || price.nodeId !== node.id || price.scope !== scope || price.until <= Date.now()) return null;
-  const count = node.data.batchCount ?? 1;
+  const count = price.count ?? node.data.batchCount ?? 1;
   if (!Number.isSafeInteger(count) || count < 1 || count > 4 || !Number.isSafeInteger(price.credits * count)) return null;
   const unit = formatQuoteCredits(price.credits);
   return <span>{count > 1

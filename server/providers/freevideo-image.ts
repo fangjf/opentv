@@ -163,7 +163,7 @@ export async function listFreeVideoImageModels(
 export async function detectFreeVideoImageService(
   baseUrl: string, headers: Record<string, string>, signal?: AbortSignal,
 ): Promise<boolean> {
-  const service = await probeFreeVideoService(baseUrl, headers);
+  const service = await probeFreeVideoService(baseUrl, headers, signal);
   if (!service) return false;
   const info = await readFreeVideoImageInfo(baseUrl, headers, signal);
   if (!info) throw new LocalImageError('endpoint_unsupported');

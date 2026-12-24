@@ -344,7 +344,7 @@ test('a final stream error interrupts the native turn without exposing diagnosti
   assert.ok(events.includes('agent:error'));
   assert.equal(failures.length, 1);
   assert.partialDeepStrictEqual(failures[0], {
-    billing: { code: 'tier_limit_exceeded', rechargeUrl: 'https://go.open-design.ai/' },
+    billing: { code: 'tier_limit_exceeded', rechargeUrl: '' },
   });
   assert.doesNotMatch(JSON.stringify(failures), /private upstream|hidden reasoning/);
   assert.ok(!events.includes('agent:done'));
@@ -385,7 +385,7 @@ test('failed Link turns publish only safe billing data and clear it on the next 
 
   saved.billing.rechargeUrl = 'javascript:alert(1)';
   await restored.saveSession(saved);
-  assert.equal((await restored.getSession(project.id, session.id))?.billing?.rechargeUrl, 'https://go.open-design.ai/');
+  assert.equal((await restored.getSession(project.id, session.id))?.billing?.rechargeUrl, '');
   assert.equal(state.chats, 1);
   state.status = 200;
   const result = await restored.sendMessage(project.id, session.id, { content: 'Continue' });
@@ -521,12 +521,12 @@ test('Link billing details survive extraction while invalid fields and oversized
   });
   const resetOnly = new LinkError(402, { error: { details: { reset_at: resetAt } } });
   assert.equal(resetOnly.billing?.resetAt, resetAt);
-  assert.equal(resetOnly.billing?.rechargeUrl, 'https://go.open-design.ai/');
+  assert.equal(resetOnly.billing?.rechargeUrl, '');
   assert.deepEqual(storedLinkBilling.parse({ code: 'insufficient_balance', resetAt }), resetOnly.billing);
   for (const url of ['http://open-design.ai', 'https://open-design.ai.evil.test/', 'https://evilopen-design.ai',
     'https://open-design.ai@evil.test', 'https://user@go.open-design.ai', 'javascript:alert(1)', 123]) {
     const error = new LinkError(402, { error: { details: { recharge_url: url, reset_at: '2026-02-31T00:00:00Z' } } });
-    assert.equal(error.billing?.rechargeUrl, 'https://go.open-design.ai/');
+    assert.equal(error.billing?.rechargeUrl, '');
     assert.equal(error.billing?.resetAt, undefined);
   }
   state.error = { message: 'x'.repeat(4096), code: 'tier_limit_exceeded' };
@@ -687,7 +687,7 @@ test('browser login selects Link for the agent and canvas and both billing error
   await page.waitForSelector('.otv-agent-composer textarea');
   await page.type('.otv-agent-composer textarea', 'Again');
   await page.keyboard.press('Enter');
-  await page.waitForSelector(`${card} a[href="https://go.open-design.ai/"]`, { visible: true });
+  await page.waitForSelector(`${card} a[href*="billing=plan"]`, { visible: true });
   const delayed = page.waitForResponse(response => response.url().endsWith('/turn'));
   releaseTurn.resolve();
   assert.equal((await (await delayed).json()).session.state, 'running');
@@ -715,7 +715,7 @@ test('browser login selects Link for the agent and canvas and both billing error
   );
   assert.equal(localAgentLabels.length, 4);
   assert.equal(state.chats, 2);
-  assert.ok(await page.$(`${card} a[href="https://go.open-design.ai/"]`));
+  assert.ok(await page.$(`${card} a[href*="billing=plan"]`));
   await page.click('.otv-session-trigger-btn');
   await page.click('[data-testid="session-scope-all"]');
   holdTasks = true;
@@ -732,7 +732,7 @@ test('browser login selects Link for the agent and canvas and both billing error
   await held.respond({ contentType: 'application/json', body: JSON.stringify({ tasks }) });
   await page.waitForFunction(() => document.querySelector('.otv-session-drawer')?.textContent?.includes('Background task'));
   assert.match(await page.$eval('.otv-session-drawer', drawer => drawer.textContent ?? ''), /Fresh task/);
-  const toast = '.otv-toast-stack a[href="https://go.open-design.ai/"]';
+  const toast = '.otv-toast-stack a[href*="billing=recharge"]';
   assert.equal(await page.$(toast), null);
   const billing = { code: 'insufficient_balance', rechargeUrl: 'https://not-open-design.ai/' };
   const failed = {

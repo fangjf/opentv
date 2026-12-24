@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +11,7 @@ import {
 } from '../server/providers/opendesign.ts';
 import { createServer } from './fixtures/server.ts';
 import { manageOpenDesignFixture } from './opendesign-fixture.ts';
+import { LOGIN_TIMEOUT_MS } from '../shared/account-login.ts';
 import { refreshJoinedLogin } from '../server/providers/login-refresh.ts';
 
 const skip = process.platform === 'win32';
@@ -21,6 +23,10 @@ const vela = `#!/bin/sh
 cfg="$AMR_HOME/config.json"
 case "$1" in
 whoami)
+  if [ -f "$AMR_HOME/hold-whoami" ]; then
+    mv "$AMR_HOME/hold-whoami" "$AMR_HOME/whoami-held"
+    while [ -f "$AMR_HOME/whoami-held" ]; do sleep 0.02; done
+  fi
   if [ -f "$AMR_HOME/slow-whoami" ]; then rm -f "$AMR_HOME/slow-whoami"; sleep 1; fi
   [ -f "$AMR_HOME/whoami-fail" ] && exit 1
   [ -f "$AMR_HOME/whoami-empty" ] && exit 0
@@ -126,6 +132,75 @@ async function setup(t: TestContext, initial: 'runtime' | 'control' | 'none' = '
       assert.equal(response.status, 200);
     },
   };
+}
+
+for (const elapsed of [5_000, LOGIN_TIMEOUT_MS]) {
+  test(`OPEND-7633: overlapping status reads recompute login fields after ${elapsed}ms`, { skip }, async t => {
+    const f = await setup(t, 'none');
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const login = await startLogin();
+    assert.ok(login.authUrl);
+    await f.flag('hold-whoami');
+    const earlier = f.status();
+    try {
+      await t.waitFor(() => assert.ok(existsSync(path.join(f.home, 'whoami-held'))));
+      const newer = await f.status();
+      assert.ok(newer.loginPending && newer.authUrl);
+      assert.equal(newer.loginRemainingMs, LOGIN_TIMEOUT_MS);
+      now += elapsed;
+    } finally {
+      await f.unflag('whoami-held');
+    }
+    const result = await earlier;
+    if (elapsed === LOGIN_TIMEOUT_MS) {
+      assert.equal(result.loginError, 'timeout');
+      assert.ok(!result.authUrl && !result.loginPending && !result.loginId && result.loginRemainingMs === undefined);
+      assert.equal(isLoginPending(), false);
+    } else {
+      assert.equal(result.loginRemainingMs, LOGIN_TIMEOUT_MS - elapsed);
+      assert.ok(result.loginPending && result.loginId === login.loginId && result.authUrl === login.authUrl);
+      await cancelPendingLogin(login.loginId);
+    }
+  });
+}
+
+test('OPEND-7633: a status read crossing the deadline returns timeout immediately', { skip }, async t => {
+  await setup(t, 'none');
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  assert.ok((await startLogin()).authUrl);
+  const reading = getAccountStatus(true);
+  now += LOGIN_TIMEOUT_MS;
+  const status = await reading;
+  assert.equal(status.loginError, 'timeout');
+  assert.ok(!status.loginPending && !status.authUrl && !isLoginPending());
+});
+
+for (const firstRead of ['status', 'login']) {
+  test(`OPEND-7633: wall-clock expiry before the timer fires, first read via ${firstRead}`, { skip }, async t => {
+    await setup(t, 'none');
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const results: string[] = [];
+    const first = await startLogin({ onFinish: record => results.push(record.outcome) });
+    assert.ok(first.authUrl);
+    now += LOGIN_TIMEOUT_MS - 1;
+    assert.equal((await startLogin()).loginId, first.loginId);
+    now++;
+    if (firstRead === 'status') {
+      const expired = await getAccountStatus();
+      assert.equal(expired.loginError, 'timeout');
+      assert.equal(expired.authUrl, undefined);
+      assert.equal(expired.loginPending, undefined);
+    }
+    const fresh = await startLogin();
+    assert.ok(fresh.authUrl);
+    assert.notEqual(fresh.loginId, first.loginId);
+    assert.notEqual(fresh.authUrl, first.authUrl);
+    assert.deepEqual(results, ['timeout']);
+    await cancelPendingLogin(fresh.loginId);
+  });
 }
 
 // Hold only the login child's first refresh. Studio and MCP can still poll normally.

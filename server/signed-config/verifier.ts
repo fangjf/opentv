@@ -2,7 +2,7 @@
 // (77490055, Apache-2.0). Keep v1 canonical signing bodies byte-compatible.
 // OpenTV has its own strict payload bounds and verifies product and channel.
 import { createPublicKey, verify as cryptoVerify, type KeyObject } from 'node:crypto';
-import { z } from 'zod';
+import * as z from 'zod';
 import { defaultRuntimeConfig, type RuntimeConfig } from '../../shared/runtime-config.ts';
 import { canonicalJsonBytes } from './canonical.ts';
 

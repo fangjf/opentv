@@ -4,6 +4,7 @@ import type { MacLocation } from './macInstall.ts';
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createDesktopTracker, desktopVersion, releaseVersion } from './desktopTracking.ts';
+import { isCheckFailure, type CheckFailure } from '../../shared/tracking-error.ts';
 import { parseTrackingUuid } from '../../shared/tracking-config.ts';
 import { DESKTOP_UPDATE_PROMPT } from '../../shared/tracking-registry.ts';
 
@@ -20,7 +21,7 @@ type Failure = { outcome: 'failure'; error_category: UpdateErrorCategory };
 type Prompt = { target: string; prompt: 'restart' | 'release' | 'notification' | 'banner' | 'settings' };
 export type UpdateEvent =
   | ({ type: 'check_started' } & Check)
-  | ({ type: 'check_finished'; target?: string } & Check & ({ outcome: 'current' | 'available' } | Failure))
+  | ({ type: 'check_finished'; target?: string } & Check & ({ outcome: 'current' | 'available' } | (Failure & { check_failure: CheckFailure })))
   | { type: 'download_started'; target?: string }
   | ({ type: 'download_finished'; target?: string; duration_ms: number; differential: boolean; download_mode?: DownloadMode; download_failure?: DownloadFailure; download_retry?: boolean; transferred_bytes?: number; total_bytes?: number } & ({ outcome: 'success' } | Failure))
   | ({ type: 'prompt_shown' } & Prompt)
@@ -95,6 +96,8 @@ export function createUpdateTracking(
       ...('trigger' in event && { trigger: event.trigger, metadata_only: event.metadata_only }),
       ...('mode' in event && { install_mode: event.mode }),
       ...('outcome' in event && { outcome: event.outcome }),
+      ...(event.type === 'check_finished' && event.outcome === 'failure' && isCheckFailure(event.check_failure) &&
+        { check_failure: event.check_failure }),
       ...('error_category' in event && { error_category: event.error_category }),
       ...(event.type === 'download_finished' && {
         duration_ms: event.duration_ms, differential: event.differential,

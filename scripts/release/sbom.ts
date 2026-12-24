@@ -76,8 +76,8 @@ function installedLicense(dir: string) {
 }
 
 const MEDIA_LICENSES: Record<string, string> = { ffmpeg: 'LGPL-2.1-or-later', openh264: 'BSD-2-Clause', zlib: 'Zlib' };
-// electron-builder embeds the Electron runtime from devDependencies.
-const SHIPPED_DEV_PACKAGES = new Set(['electron']);
+// The desktop build ships both the Electron runtime and the Sculta CLI.
+const SHIPPED_DEV_PACKAGES = new Set(['electron', 'sculta-3d']);
 
 // Build inputs, including dev tools and optional packages for other platforms.
 // Keep private registry URLs and local filesystem paths out of the document.

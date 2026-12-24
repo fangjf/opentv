@@ -1,4 +1,5 @@
 import { renderCaptions } from './appkit-captions.ts';
+import { incomingTransition, transitionDurationSec } from '../../shared/editor-transition.ts';
 import type { SubtitleStyleKind } from '../../shared/types.ts';
 import { editorAss } from './editor-captions.ts';
 import { runCommand as execFileAsync } from '../child-processes.ts';
@@ -479,20 +480,12 @@ async function burnSubtitleVideo(
     ]);
     await execFileAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', renderCaptions], { cwd: dir, timeout: 60_000, signal });
     args.push('-f', 'concat', '-safe', '0', '-i', 'captions.txt',
-      '-filter_complex', '[0:v][1:v]overlay=x=0:y=H*0.92-h[v]', '-map', '[v]');
+      '-filter_complex', '[0:v][1:v]overlay=x=0:y=H*0.92-h:eof_action=pass[v]', '-map', '[v]');
   } else {
     throw new Error('Burning subtitles requires FFmpeg with the libass subtitles filter.');
   }
   await runFfmpeg(ffmpeg, [...args, '-map', '0:a?', '-c:a', 'copy', ...videoArgs, '-pix_fmt', 'yuv420p', output], 300_000, signal, dir);
 }
-
-const VALID_XFADE_TRANSITIONS = new Set([
-  'fade',
-  'dissolve',
-  'wipeleft',
-  'wiperight',
-  'slideleft',
-]);
 
 function resolveFilterPreset(preset?: string): string | null {
   switch (preset) {
@@ -563,7 +556,13 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
   const fps = options.fps ?? 24;
   const keepClipAudio = options.keepClipAudio ?? true;
   const transitions = options.clips.map((clip, i) =>
-    i > 0 && Boolean(clip.transitionIn && VALID_XFADE_TRANSITIONS.has(clip.transitionIn)));
+    i > 0 ? incomingTransition(clip.transitionIn) : undefined);
+  const hasTransitions = transitions.some(Boolean);
+  const fadeOutFilter = (i: number, seconds: number) => {
+    if (i + 1 >= options.clips.length || !(options.smoothClipAudio || transitions[i + 1])) return '';
+    const fade = Math.min(0.008, seconds / 4);
+    return fade > 0 ? `afade=t=out:st=${(seconds - fade).toFixed(6)}:d=${fade.toFixed(6)}` : '';
+  };
   const videoArgs = await videoEncoderArgs(ffmpeg, width, height, fps);
 
   await mkdir(path.dirname(options.outputPath), { recursive: true });
@@ -674,8 +673,8 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
 
       if (useOriginalAudio) {
         const afParts: string[] = [];
-        const playedSec = (sourceSec: number) => Math.min(
-          Math.max(0, sourceSec - Math.max(0, clip.trimStartSec ?? 0)) / speed,
+        const seconds = Math.min(
+          Math.max(0, (probe.videoDurationSec ?? probe.durationSec) - Math.max(0, clip.trimStartSec ?? 0)) / speed,
           trimSourceDur !== undefined ? trimSourceDur / speed : clip.durationSec && clip.durationSec > 0 ? clip.durationSec : Infinity);
         if (speed !== 1) {
           afParts.push(`atempo=${speed.toFixed(4)}`);
@@ -684,18 +683,15 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
         if (clipVol !== 1) {
           afParts.push(`volume=${Math.max(0, clipVol)}`);
         }
-        // Only touch the inside edges of hard cuts. Existing transitions
-        // already have acrossfade, and the final audio mix comes later.
-        if (options.smoothClipAudio && options.clips.length > 1) {
-          const seconds = playedSec(probe.durationSec);
+        if (i > 0 && (options.smoothClipAudio || transitions[i])) {
           const fade = Math.min(0.008, seconds / 4);
-          if (fade > 0 && i > 0 && !transitions[i]) afParts.push(`afade=t=in:d=${fade.toFixed(6)}`);
-          if (fade > 0 && i + 1 < options.clips.length && !transitions[i + 1]) {
-            afParts.push(`afade=t=out:st=${(seconds - fade).toFixed(6)}:d=${fade.toFixed(6)}`);
-          }
+          if (fade > 0) afParts.push(`afade=t=in:d=${fade.toFixed(6)}`);
         }
+        // Transition exports measure the actual cut after frame-rate conversion.
+        const fadeOut = hasTransitions ? '' : fadeOutFilter(i, seconds);
+        if (fadeOut) afParts.push(fadeOut);
         // Sound that ends before its picture would pull later clips' sound forward across transitions.
-        afParts.push(`apad=whole_dur=${playedSec(probe.videoDurationSec ?? probe.durationSec).toFixed(6)}`);
+        afParts.push(`apad=whole_dur=${seconds.toFixed(6)}`);
         args.push('-af', afParts.join(','));
         args.push('-map', '0:v:0', '-map', '0:a:0');
       } else {
@@ -722,67 +718,49 @@ export async function stitchClips(options: StitchOptions): Promise<StitchResult>
     }
 
     options.onProgress?.(75);
-    const hasTransitions = transitions.some(Boolean);
 
     const stitchedVideoPath = path.join(tempDir, 'stitched-video.mp4');
     let xfadeSucceeded = false;
 
     if (hasTransitions) {
       try {
-        const segDurations: number[] = [];
-        for (let i = 0; i < normalizedPaths.length; i++) {
-          const segProbe = await probeMedia(normalizedPaths[i], options.signal);
-          segDurations.push(Math.max(0.4, segProbe.durationSec || options.clips[i]?.durationSec || 3));
-        }
-
-        const xfadeArgs: string[] = ['-y'];
-        for (const p of normalizedPaths) {
-          xfadeArgs.push('-i', p);
-        }
-
+        const xfadeArgs = ['-y'];
         const filterSteps: string[] = [];
-        let currentV = '[0:v]';
-        let currentA = '[0:a]';
-        let currentDur = segDurations[0];
-
-        for (let i = 1; i < normalizedPaths.length; i++) {
-          const clip = options.clips[i];
-          const tType =
-            clip?.transitionIn && VALID_XFADE_TRANSITIONS.has(clip.transitionIn)
-              ? clip.transitionIn
-              : null;
-          const outV = i === normalizedPaths.length - 1 ? '[vout]' : `[vx${i}]`;
-          const outA = i === normalizedPaths.length - 1 ? '[aout]' : `[ax${i}]`;
-
-          if (tType) {
-            const reqDur = clip?.transitionDurationSec ?? 0.5;
-            const transDur = Math.max(
-              0.1,
-              Math.min(reqDur, currentDur * 0.45, segDurations[i] * 0.45),
-            );
-            if (currentDur > transDur + 0.05 && segDurations[i] > transDur + 0.05) {
-              const offset = Math.max(0, Number((currentDur - transDur).toFixed(3)));
-              filterSteps.push(
-                `${currentV}[${i}:v]xfade=transition=${tType}:duration=${transDur.toFixed(3)}:offset=${offset}${outV}`,
-              );
-              filterSteps.push(
-                `${currentA}[${i}:a]acrossfade=d=${transDur.toFixed(3)}:c1=tri:c2=tri${outA}`,
-              );
-              currentDur = currentDur + segDurations[i] - transDur;
-            } else {
-              filterSteps.push(`${currentV}[${i}:v]concat=n=2:v=1:a=0${outV}`);
-              filterSteps.push(`${currentA}[${i}:a]concat=n=2:v=0:a=1${outA}`);
-              currentDur = currentDur + segDurations[i];
-            }
-          } else {
-            filterSteps.push(`${currentV}[${i}:v]concat=n=2:v=1:a=0${outV}`);
-            filterSteps.push(`${currentA}[${i}:a]concat=n=2:v=0:a=1${outA}`);
-            currentDur = currentDur + segDurations[i];
-          }
-
-          currentV = outV;
-          currentA = outA;
+        const videos: string[] = [];
+        const audios: string[] = [];
+        const durations: number[] = [];
+        for (const file of normalizedPaths) {
+          xfadeArgs.push('-i', file);
+          const probe = await probeMedia(file, options.signal);
+          durations.push(probe.videoDurationSec ?? probe.durationSec);
         }
+        const cuts = transitions.map((type, i) =>
+          type ? transitionDurationSec(durations[i - 1], durations[i], options.clips[i].transitionDurationSec) : 0);
+        for (const [i, seconds] of durations.entries()) {
+          let video = `[${i}:v]`;
+          // Only the outgoing frame overlaps the next clip, just as in the preview.
+          if (cuts[i + 1]) {
+            const lastFrame = Math.max(0, Math.round(seconds * fps) - 1);
+            filterSteps.push(`${video}split[base${i}][tail${i}]`);
+            filterSteps.push(`[tail${i}]trim=start_frame=${lastFrame},setpts=PTS-STARTPTS[still${i}]`);
+            video = `[base${i}]`;
+          }
+          const type = transitions[i];
+          const duration = cuts[i];
+          if (duration) {
+            const effect = type === 'fade' ? 'fadeblack' : type === 'dissolve' ? 'fade' : type;
+            filterSteps.push(`[still${i - 1}]tpad=stop_mode=clone:stop=${Math.ceil(duration * fps)}[hold${i}]`);
+            filterSteps.push(`[hold${i}]${video}xfade=transition=${effect}:duration=${duration.toFixed(6)}:offset=0[v${i}]`);
+            video = `[v${i}]`;
+          }
+          videos.push(video);
+          // AAC padding must not accumulate across cuts or move a later clip's sound.
+          const fadeOut = fadeOutFilter(i, seconds);
+          filterSteps.push(`[${i}:a]apad,atrim=duration=${seconds.toFixed(6)},asetpts=PTS-STARTPTS${fadeOut ? ',' + fadeOut : ''}[a${i}]`);
+          audios.push(`[a${i}]`);
+        }
+        filterSteps.push(`${videos.join('')}concat=n=${videos.length}:v=1:a=0[vout]`);
+        filterSteps.push(`${audios.join('')}concat=n=${audios.length}:v=0:a=1[aout]`);
 
         xfadeArgs.push(
           '-filter_complex',

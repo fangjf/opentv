@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -166,8 +166,9 @@ export function testLaunchTracking(desktopFixture) {
     assert.deepEqual(f.launches, []);
     assert.deepEqual(f.healthEvents.map(e => [e.event, e.outcome, e.home_interactive_ms]),
       [['desktop_launch_finished', 'success', undefined]]);
-    await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { firstFrame, active: false });
-    assert.equal(attempts, 1);
+    const off = await desktopFixture(t, 'linux', false, 'silent', {}, 'system', { firstFrame, active: false });
+    assert.equal(attempts, 2); // Local timing still observes the frame without sending usage events.
+    assert.deepEqual(off.launches, []);
   });
 
   test('includes initial chunk loading in the frame deadline', async t => {
@@ -179,6 +180,45 @@ export function testLaunchTracking(desktopFixture) {
     assert.deepEqual(f.launches, []);
     assert.equal(f.healthEvents.length, 1);
     assert.equal(f.healthEvents[0].home_interactive_ms, undefined);
+  });
+
+  test('a chunk reload replaces a stranded first-frame probe within the original deadline', async () => {
+    const webContents = new EventEmitter();
+    let attempts = 0, now = 0;
+    webContents.executeJavaScript = async code => {
+      if (++attempts === 1) {
+        now = 1200;
+        queueMicrotask(() => webContents.emit('did-finish-load'));
+        return new Promise(resolve => setImmediate(() => resolve(false)));
+      }
+      assert.match(code, /28800/);
+      return true;
+    };
+    const visible = await observeHome({ webContents }, undefined, 0, () => now);
+    assert.ok(visible);
+    assert.equal(attempts, 2);
+    assert.equal(webContents.listenerCount('did-finish-load'), 0);
+  });
+
+  test('a navigation rejection gets one new document and cannot reset the 30 s deadline', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const webContents = new EventEmitter();
+    webContents.isLoadingMainFrame = () => true;
+    let attempts = 0;
+    webContents.executeJavaScript = async () => {
+      if (++attempts === 1) throw new Error('context destroyed');
+      return new Promise(() => {});
+    };
+    const observation = observeHome({ webContents }, undefined, 0, () => 0);
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(29_000);
+    webContents.emit('did-finish-load');
+    await new Promise(resolve => setImmediate(resolve));
+    webContents.emit('did-finish-load');
+    t.mock.timers.tick(1000);
+    assert.equal(await observation, false);
+    assert.equal(attempts, 2);
+    assert.equal(webContents.listenerCount('did-finish-load'), 0);
   });
 
   test('recognizes a direct canvas first frame without visiting home', async () => {

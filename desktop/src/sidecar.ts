@@ -97,6 +97,7 @@ async function loadSidecarTools() {
 type StopResult = { code: number | null; signal: NodeJS.Signals | null; forced: boolean };
 
 interface SidecarDiagnostics {
+  startup?: (message: unknown) => void;
   logger: DesktopLogger;
   ready: () => void;
   message: (message: unknown) => void;
@@ -358,6 +359,10 @@ export class DesktopSidecarManager {
     child.stderr?.on('data', chunk => log?.output('sidecar', 'warn', chunk.toString('utf8')));
     child.on('message', (msg: unknown) => {
       if (this.child !== child || this.stopping) return;
+      if (msg && typeof msg === 'object' && 'type' in msg && msg.type === 'opentv:startup-timing') {
+        this.diagnostics?.startup?.(msg);
+        return;
+      }
       if (msg && typeof msg === 'object' && 'type' in msg && msg.type === 'opentv:proxy-ready') {
         network.connect(snapshot => {
           if (this.child === child && !this.stopping && child.connected) {

@@ -1,3 +1,4 @@
+import { scultaStorageError } from './sculta-bundled.ts';
 import { lstat, mkdtemp, open, rm } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -34,7 +35,9 @@ export async function checkOutput(file: string, format: 'GLB' | 'PNG' | 'SVG') {
 
 // ProjectStore discovers files in assets even without explicit registration.
 export async function withScultaOutputs<T>(root: string, run: (dir: string) => Promise<T>) {
-  const dir = await mkdtemp(path.join(root, '.sculta-'));
+  const dir = await mkdtemp(path.join(root, '.sculta-')).catch(cause => {
+    throw scultaStorageError(cause);
+  });
   try {
     return await run(dir);
   } finally {

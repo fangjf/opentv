@@ -9,7 +9,7 @@ export function parseLinkBilling(raw: unknown): LinkBilling | undefined {
   return {
     code: billing.code,
     ...(typeof billing.resetAt === 'string' && billing.resetAt ? { resetAt: billing.resetAt } : {}),
-    rechargeUrl: safeRechargeUrl(billing.rechargeUrl),
+    rechargeUrl: safeRechargeUrl(billing.rechargeUrl, ''),
   };
 }
 

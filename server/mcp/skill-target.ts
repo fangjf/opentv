@@ -3,7 +3,7 @@ import type { Change } from '../agent-models/engine/transaction.ts';
 import { existsSync, realpathSync } from 'node:fs';
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import * as z from 'zod';
 import { decode, hash, readBytes } from '../agent-models/engine/io.ts';
 
 // Markers can travel between Windows and POSIX hosts. Validate before any

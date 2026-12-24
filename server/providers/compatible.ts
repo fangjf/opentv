@@ -4,7 +4,7 @@ import { isSyncHost, syncModelRows, syncModels } from './sync-catalog.ts';
 import { readSpeechResponse, validateSpeechInput } from './compatible-speech.ts';
 import { speechVoiceState } from '../../shared/speech-voices.ts';
 import { acceptedVideo, type VideoLookup, isSubmissionRejected, submitVideoOnce, type VideoSubmissions } from './video-submission.ts';
-import { currentGeneration } from '../generation-tracking.ts';
+import { currentGeneration, generationStep } from '../generation-tracking.ts';
 import { dispatcher, initializeCompatibleProxy, proxyOptions } from './compatible-proxy.ts';
 export { configureCompatibleProxy } from './compatible-proxy.ts';
 import type { CatalogQuery } from './catalog-query.ts';
@@ -79,8 +79,8 @@ type CatalogRequest = {
 };
 const retryDelays = [5000, 10_000, 20_000, 40_000, 80_000];
 
-type CatalogResponse = { status: number; ok: boolean; data?: Array<{ id?: string }> };
-type CatalogFlight = { waiters: number; request: Promise<CatalogResponse>; controller: AbortController; previewOnly: boolean; manual: boolean };
+type CatalogResponse = { data?: Array<{ id?: string }> };
+type CatalogFlight = { waiters: number; request: Promise<CatalogResponse>; controller: AbortController; previewOnly: boolean; wantErrorCode: boolean; manual: boolean };
 const pending = new Map<string, CatalogFlight>();
 const failures = new Map<string, { count: number; retryAt: number }>();
 
@@ -100,6 +100,7 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
   }
   if (active) {
     active.previewOnly &&= !!opts.preview;
+    active.wantErrorCode ||= !!opts.preview;
     active.manual ||= manual;
     return active;
   }
@@ -116,14 +117,25 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
   const direct = isSyncHost(opts.baseUrl);
   const request = (direct ? syncModels(opts, signal, compatibleFetch) :
     requestCompatibleApi({ ...opts, signal }, opts.videoCatalog ? '/videos/models' : '/models')).then(async res => {
-    if (opts.videoCatalog && !res.ok) await res.body?.cancel();
-    const json = !res.ok ? null : opts.videoCatalog
+    if (!res.ok) {
+      if (opts.videoCatalog || !flight.wantErrorCode) void res.body?.cancel().catch(() => {});
+      else {
+        const body = await readErrorBody(res) as { error?: { code?: unknown } } | undefined;
+        const code = body?.error?.code;
+        if (code === 'model_not_found' || code === 'insufficient_quota' || code === 'insufficient_balance' ||
+            code === 'rate_limit_exceeded' || code === 'content_policy_violation') {
+          throw new Error(code);
+        }
+      }
+      throw new Error(`Catalog HTTP ${res.status}`);
+    }
+    const json = opts.videoCatalog
       ? JSON.parse((await readBoundedResponse(res, 4 * 1024 * 1024)).toString())
       : await res.json().catch(() => null);
     const data = direct && Array.isArray(json) ? syncModelRows(json) : Array.isArray(json?.data) ? json.data : undefined;
     controller.signal.throwIfAborted();
     success = !!data;
-    return { status: res.status, ok: res.ok, data };
+    return { data };
   }).finally(() => {
     // A configuration save may already have replaced this request.
     if (pending.get(key) !== flight) return;
@@ -136,7 +148,7 @@ function readCatalog(key: string, opts: CatalogRequest): CatalogFlight | undefin
       failures.set(key, { count, retryAt: Date.now() + (retryDelays[count - 1] ?? Infinity) });
     }
   });
-  const flight: CatalogFlight = { waiters: 0, request, controller, previewOnly: !!opts.preview, manual };
+  const flight: CatalogFlight = { waiters: 0, request, controller, previewOnly: !!opts.preview, wantErrorCode: !!opts.preview, manual };
   pending.set(key, flight);
   return flight;
 }
@@ -146,7 +158,7 @@ async function catalogResponse(opts: CatalogRequest): Promise<CatalogResponse> {
   signal?.throwIfAborted();
   const key = catalogKey(opts);
   const flight = readCatalog(key, opts);
-  if (!flight) return { status: 0, ok: false };
+  if (!flight) return {};
   flight.waiters++;
   if (!signal) return flight.request;
   const cancelled = Promise.withResolvers<never>();
@@ -174,18 +186,18 @@ export async function testCompatibleConnection(opts: CatalogRequest): Promise<Pr
       return { ok: true, message: 'Connected to Runway', latencyMs: Date.now() - startedAt };
     }
     const res = await catalogResponse({ ...opts, preview: true });
-    if (!res.ok) {
+    if (!res.data) {
       return {
         ok: false,
-        message: `Endpoint returned HTTP ${res.status}`,
+        message: 'Invalid model catalog.',
         latencyMs: Date.now() - startedAt,
       };
     }
-    const count = res.data?.length;
+    const count = res.data.length;
     return {
       ok: true,
-      message: count !== undefined ? `Connected (${count} models listed)` : 'Connected to OpenAI-compatible endpoint',
-      ...(count !== undefined ? { modelCount: count } : {}),
+      message: `Connected (${count} models listed)`,
+      modelCount: count,
       latencyMs: Date.now() - startedAt,
     };
   } catch (error) {
@@ -383,8 +395,8 @@ export async function generateCompatibleText(opts: CompatibleTextOptions, reques
   currentGeneration()?.textResponse(response.status);
   if (!response.ok) {
     if (opts.httpError) throw opts.httpError(response.status, await readErrorBody(response));
-    const errText = await response.text().catch(() => '');
-    throw new Error(`Compatible chat failed (HTTP ${response.status}): ${errText.slice(0, 400)}`);
+    const detail = compatibleErrorDetail(await readErrorBody(response, { allowText: true }), opts.apiKey);
+    throw new Error(`Compatible chat failed (HTTP ${response.status}): ${detail}`);
   }
 
   if (!useStream) {
@@ -576,7 +588,7 @@ export async function generateCompatibleImage(opts: ImageGenerationRequest & {
     }
     const { editBody, editInputs, editResults } = await import('./compatible-image.ts');
     const json = edit === 'json';
-    const images = await editInputs(refs, json, opts.signal, opts.resolvedMask?.path);
+    const images = await generationStep('read', () => editInputs(refs, json, opts.signal, opts.resolvedMask?.path));
     const body = editBody(images, json, { model: opts.model, prompt, ...output, n: opts.n });
     opts.signal?.throwIfAborted();
     await opts.beforeDispatch?.();
@@ -589,10 +601,12 @@ export async function generateCompatibleImage(opts: ImageGenerationRequest & {
     });
     return editResults(res, signal, compatibleFetch);
   }
-  for (const input of refs) {
-    await validateProviderMediaInput(input, 'image', { signal: opts.signal });
-  }
-  const images = await Promise.all(refs.map(input => arkImageInput(input)));
+  const images = await generationStep('read', async () => {
+    for (const input of refs) {
+      await validateProviderMediaInput(input, 'image', { signal: opts.signal });
+    }
+    return Promise.all(refs.map(input => arkImageInput(input)));
+  });
   const { generationResults } = await import('./compatible-image.ts');
   opts.signal?.throwIfAborted();
   await opts.beforeDispatch?.();

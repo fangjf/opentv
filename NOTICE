@@ -57,6 +57,10 @@ Separately licensed programs retain their own terms.
      does not grant rights to this executable. Local BYOK needs no sign-in.
 
 4. Standalone media programs (desktop packages):
+   - Sculta 0.4.7 (standalone sculta-3d CLI and WASM, GPL-3.0-or-later).
+     See app-server/sculta/LICENSE and app-server/sculta/NOTICE.txt.
+     Corresponding source and build scripts:
+     https://github.com/wrong-nebula/sculta/archive/refs/tags/v0.4.7.tar.gz
    - yt-dlp (standalone PyInstaller executable, GPL-3.0-or-later).
      See app-server/resolver for licenses, third-party notices and the
      source archive name accompanying this release.

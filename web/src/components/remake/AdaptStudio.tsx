@@ -1,3 +1,4 @@
+import shotNames from '@shared/shot-names.json';
 import {
   useEffect,
   useId,
@@ -1365,7 +1366,7 @@ export function AdaptStudio() {
       // Every script is a new adaptation, so the one open now is saved first and left as it is.
       await flushPendingSave();
       const result = await remakeApi.draftAdaptScript({
-        analysisId: analysis.id,
+        analysisId: analysis.id, locale,
         videoModel: scriptVideo.id,
         videoModelMode: scriptModelId ? 'fixed' : 'auto',
         suggestionId: selectedSug?.id,
@@ -1413,16 +1414,15 @@ export function AdaptStudio() {
         : prev,
     );
   };
-
   const handleAddCharacter = () => {
     setDraft((prev) => {
       if (!prev) return prev;
       const nextNum = prev.characters.length + 1;
       const newChar: AdaptedCharacterSpec = {
         id: `c${Date.now().toString(36).slice(-4)}`,
-        name: `新增角色 ${nextNum}`,
+        name: `${shotNames[locale].newCharacter} ${nextNum}`,
         role: '关键配角',
-        sourceCharacterName: '新增角色',
+        sourceCharacterName: shotNames[locale].newCharacter,
         description: '推动关键反转的新人物',
         visualPrompt: `Cinematic portrait of a charismatic drama supporting character, ${prev.visualStyle}, studio lighting, high detail, no text`,
         voiceStyle: '自然有辨识度',
@@ -1565,7 +1565,7 @@ export function AdaptStudio() {
     setBuildError(null);
     try {
       const result = await remakeApi.buildAdaptWorkflow({
-        analysisId: analysis.id,
+        analysisId: analysis.id, locale,
         runId: draft.runId,
         suggestionId: draft.suggestionId,
         customDirection: customDirection.trim() || undefined,

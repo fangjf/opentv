@@ -4,6 +4,7 @@ import { API_ENDPOINTS, API_ENV, endpoints, isOpenDesignWebUrl } from './api-env
 export interface LinkBilling {
   code: 'insufficient_balance' | 'tier_limit_exceeded';
   resetAt?: string;
+  /** Empty when Link supplies no trusted override. The CTA chooses its own dashboard target. */
   rechargeUrl: string;
 }
 

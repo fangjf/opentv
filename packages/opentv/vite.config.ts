@@ -24,6 +24,13 @@ export default defineConfig({
   },
   plugins: [
     {
+      // Home placements require standalone pricing, which is disabled inside the shell.
+      name: 'opentv:standalone-campaign',
+      load(id) {
+        if (id === normalizePath(resolve(import.meta.dirname, '../../web/src/components/chrome/home-campaign.css'))) return '';
+      },
+    },
+    {
       // Emit only the shared brand values used by the mounted UI. Keeping each export
       // separate lets the bundler drop standalone metadata and desktop-only contracts.
       name: 'opentv:mounted-brand',

@@ -1,3 +1,4 @@
+import { testSlowCache } from './slow-cache.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
@@ -297,3 +298,5 @@ test('MCP settings copy authenticated HTTP configuration without rendering crede
     JSON.parse(window.copiedConfig).mcpServers.opentv.headers.Authorization.slice(7)))).toBe(true);
   await stop();
 });
+
+testSlowCache();

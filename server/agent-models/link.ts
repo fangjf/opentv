@@ -11,8 +11,7 @@ const recommended: Record<AgentId, string> = {
   hermes: 'gpt-5.4',
 };
 
-export function createLink(profile = getAgentLinkProfile) {
-  const fetchCatalog = createLinkCatalog();
+export function createLink(profile = getAgentLinkProfile, fetchCatalog = createLinkCatalog()) {
   async function loadCatalog(signal?: AbortSignal) {
     const account = await profile();
     if (!account) throw new SwitchError('not_signed_in');

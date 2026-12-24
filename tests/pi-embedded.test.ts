@@ -225,7 +225,7 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     // The first turn dynamically loads the pi SDK. Keep steady-state event
     // deadlines independent of the cold import on slower Windows runners.
     const done = next('agent:done', project.id, 25_000);
-    const response = await post('messages?wait=0', { content: 'create' });
+    const response = await post('messages?wait=0', { content: 'create', locale: 'ja-JP' });
     assert.equal(response.status, 202);
     const receipt = await response.json();
     assert.equal(receipt.sessionId, session.id);
@@ -239,6 +239,7 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     assert.ok(JSON.stringify(requests[0].messages).includes(`${BRAND.displayName} Director Skill`));
     const system = requests[0].messages.filter(message => message.role === 'system');
     assert.match(JSON.stringify(system), /isUserDefault: true/);
+    assert.match(JSON.stringify(system), /By default, respond in Japanese/);
     assert.doesNotMatch(JSON.stringify(requests[0].messages), /UNTRUSTED_PROJECT_INSTRUCTION/);
     assert.ok(events.some((e) => e.type === 'agent:thinking'));
     assert.ok(events.some((e) => e.type === 'agent:delta'));
@@ -315,6 +316,24 @@ test('embedded OpenDesign TV agent with loopback Link', { timeout: 45000 }, asyn
     } finally {
       await handle.providers.updateUserSettings({ defaultModels: settings.defaultModels });
     }
+  });
+
+  await t.test('first messages rename only untouched default session titles across languages', async () => {
+    const runtime = handle.agentRuntime;
+    for (const [locale, title] of [
+      ['en-US', 'New Session'], ['zh-CN', '新导演对话'], ['ja-JP', '新しいセッション'], ['ko-KR', '새 세션'],
+    ]) {
+      const chat = await runtime.createSession(project.id, { locale });
+      assert.equal(chat.title, title);
+      const result = await runtime.sendMessage(project.id, chat.id, { content: 'Night   train', locale: 'en-US' });
+      assert.equal(result.title, 'Night train');
+    }
+    const blank = await runtime.createSession(project.id, { title: '   ', locale: 'zh-CN' });
+    assert.equal((await runtime.sendMessage(project.id, blank.id, { content: 'First' })).title, 'First');
+    const custom = await runtime.createSession(project.id, { title: 'New Session' });
+    assert.equal((await runtime.sendMessage(project.id, custom.id, { content: 'First' })).title, 'New Session');
+    await runtime.updateSession(project.id, custom.id, { title: '新导演对话' });
+    assert.equal((await runtime.sendMessage(project.id, custom.id, { content: 'Second' })).title, '新导演对话');
   });
 
   await t.test('ignore existing pi settings, instructions and extensions', async () => {

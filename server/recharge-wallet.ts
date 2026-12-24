@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { fetchOpenDesignJson } from './providers/opendesign.ts';
 
 const currentWorkspace = z.object({

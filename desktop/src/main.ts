@@ -1,3 +1,4 @@
+import { startupLog } from './startup-log.ts';
 import { BRAND } from '../../shared/brand.ts';
 import type { UpdateStatus } from '../../shared/update-status.ts';
 import { resolveRuntimeStatePath } from '../../server/mcp/runtime-path.ts';
@@ -9,7 +10,6 @@ import { API_ENV, desktopEnvironment } from '../../shared/api-environment.ts';
 import { mainFrameGuard, isUiUrl, secureWindow } from './window-security.ts';
 import { app, session, safeStorage, autoUpdater, BrowserWindow, Notification, dialog, ipcMain, Menu, nativeTheme, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { existsSync, mkdirSync } from 'node:fs';
-import { flushCompileCache } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,9 +23,9 @@ import { prepareInstallUnlessRelaunching, stopThenRelaunch, type PendingRelaunch
 import { toastRequest, updateReadiness } from './updateActivation.ts';
 import { createDesktopTracker } from './desktopTracking.ts';
 import { createSessionHealth } from './sessionHealth.ts';
-import { splashUrl, startupPaths, startupTiming } from './startup.ts';
+import { splashUrl, startupPaths } from './startup.ts';
 import { startMemorySampler } from './memory-sampler.ts';
-import { cacheDirectory, pruneOldCaches } from './compile-cache.ts';
+import { cacheController } from './compile-cache.ts';
 import type { createUpdateTracking } from './updateTracking.ts';
 import type { UpdateBanner } from './updateBanner.ts';
 import { draftHandler } from './canvasDraftFrame.ts';
@@ -108,8 +108,6 @@ let relaunchRoute: string | undefined;
 let relaunch: typeof import('./updateRelaunch.ts') | undefined;
 let pendingOpenTarget: DesktopOpenTarget | null = parseOpenTargetArgs(initialArgs);
 
-const timing = startupTiming();
-const cacheDir = cacheDirectory(profile, app.getVersion());
 const warmProfile = existsSync(path.join(profile, 'Preferences')), hadStorage = warmProfile || existsSync(path.join(profile, 'Local Storage'));
 const isCandidate = Boolean(candidate) || updateChannel !== 'stable';
 const isolatedHome = resolveIsolatedDesktopHome(desktopEnvironment);
@@ -123,14 +121,18 @@ const diagnostics = startDiagnostics({
   locale: currentLocale, window: () => mainWindow, stopping: () => startupFailed || !!shutdown?.active,
   archive: client => sidecar.archive(client),
 });
+const boot = startupLog(diagnostics.logger);
+app.on('quit', boot.close);
+const cache = cacheController(profile, app.getVersion(), srcDir, appRoot, env, boot.record, boot.cacheFailed, app.isPackaged);
+app.on('will-quit', cache.stop);
 let refreshTaskProgress: (() => void) | undefined;
 const sidecar: DesktopSidecarManager = new DesktopSidecarManager({
   extraCa,
-  diagnostics: diagnostics.sidecar,
+  diagnostics: { ...diagnostics.sidecar, startup: boot.message },
   storage: safeStorage,
-  cacheDir,
+  cacheDir: cache.sidecar,
   onSpawn: child => {
-    timing.mark('sidecar_spawn');
+    boot.mark('sidecar_spawn');
     const pending: unknown[] = [];
     const start = (message: { type?: string }) => {
       if (message?.type !== 'opentv:activity') return;
@@ -277,7 +279,10 @@ const recovery = desktopRecovery({
   },
 });
 shutdown = createShutdown(
-  () => stopThenRelaunch(() => recovery.stop(), () => relaunchAfterStop,
+  () => stopThenRelaunch(() => {
+    const writer = cache.stop();
+    return writer ? recovery.stop().finally(() => writer) : recovery.stop();
+  }, () => relaunchAfterStop,
     () => diagnostics.logger.log('main', 'warn', 'relaunch_after_failed_sidecar_stop')),
   (automatic, rejected) => automatic !== undefined && relaunch && (startupProbe || reopenRequested || pending.length)
     ? relaunch.afterCommit(profile, app, automatic, pending, rejected)
@@ -310,7 +315,7 @@ shutdown = createShutdown(
 
 // open() joins this supervised launch and handles any failure with the window.
 void recovery.start().then(started => {
-  if (started) timing.mark('sidecar_ready');
+  if (started) boot.mark('sidecar_ready');
 }, () => {});
 
 let afterCanvasSave: ReturnType<typeof guardCanvasLeave>;
@@ -715,7 +720,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     isTrusted: url => isUiUrl(url, sidecarAppUrl), strings, resolveTheme: resolveDesktopStartupTheme,
   });
   currentTheme = theme;
-  timing.mark('window_shown');
+  boot.mark('window_shown');
   secureWindow(win, () => sidecarAppUrl, session.defaultSession, url => shell.openExternal(url), {
     apiToken: () => sidecar.apiToken,
     enabled: voiceEnabled,
@@ -747,7 +752,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
   win.once('ready-to-show', () => {
     if (closing || startupFailed || shutdown.active) return;
     revealed = true;
-    if (initial) health?.windowRevealed();
+    if (initial) { health?.windowRevealed(); boot.record('window_revealed'); }
     else if (loaded) health?.warmLaunch();
     if (platform === 'darwin' && typeof win.setWindowButtonPosition === 'function') {
       try {
@@ -782,6 +787,7 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
     splash: splashUrl(currentTheme === 'light', currentLocale()),
     closing: () => closing,
     initialUrl(origin) {
+      if (initial) boot.navigating();
       const target = pendingOpenTarget;
       pendingOpenTarget = null;
       const route = target ? desktopTargetRoute(target) : !pending.length && relaunchRoute;
@@ -794,12 +800,8 @@ async function createMainWindow(preferences: typeof startupPreferences, initial:
         if (revealed) health?.warmLaunch();
         return;
       }
-      health?.loaded(tracker?.isActive() ? async () => {
-        const started = performance.now();
-        const { reportFirstFrame } = await import('./firstFrame.ts');
-        return reportFirstFrame(win, started, initialActivations.promise, timing, performanceTracker, warmProfile,
-          () => !shutdown.active && !startupFailed && tracker.isActive());
-      } : undefined);
+      boot.loaded(win, initialActivations.promise, health, tracker, performanceTracker, warmProfile,
+        () => !shutdown.active && !startupFailed, cache.warm);
     },
     launch: initial ? {
       sidecarReady: () => health?.sidecarReady(),
@@ -1026,7 +1028,7 @@ function createUpdates(create: typeof createDesktopUpdates) {
 }
 
 void app.whenReady().then(async () => {
-  timing.mark('electron_ready');
+  boot.mark('electron_ready');
   health?.electronReady();
   if (platform !== 'win32') powerMonitor.on('shutdown', () => { health?.end('power_shutdown'); diagnostics.endSession(); });
   app.setName(BRAND.displayName);
@@ -1067,10 +1069,7 @@ void app.whenReady().then(async () => {
   const pendingUpdate = ['pending-update.json', 'pending-update-results.json'].some(file => existsSync(path.join(profile, file)));
   await Promise.all([openMainWindow(startupPreferences, true), pendingUpdate && initializeUpdates()]);
   if (startupFailed || shutdown.active) return;
-  if (cacheDir) {
-    flushCompileCache();
-    void pruneOldCaches(cacheDir).catch(() => { /* fail-open: retry cleanup at the next launch */ });
-  }
+  void cache.prune();
   const refresh = () => {
     sidecar.refreshProxy();
     sidecar.refreshProjects();
@@ -1090,6 +1089,7 @@ void app.whenReady().then(async () => {
 async function failStartup(error: unknown) {
   if (startupFailed || shutdown.active) return;
   startupFailed = true;
+  boot.failed(error);
   try {
     // Finish recording the failure before the final shutdown drain.
     await Promise.allSettled([health?.failed(error), diagnostics.startupFailed(error)]);

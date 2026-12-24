@@ -1,3 +1,5 @@
+import { REPO_ROOT } from '../paths.ts';
+import { prepareScultaFolders, probeBundledSculta, ScultaSetupError, unavailableStatus } from './sculta-bundled.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { agentInvocation } from '../agents/invocation.ts';
 import { buildExternalAgentEnv } from '../agents/environment.ts';
@@ -5,7 +7,7 @@ import { runCommand as execFileAsync, spawnManaged as spawn, stopChild } from '.
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { checkOutput, outputError, withScultaOutputs } from './sculta-output.ts';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -49,7 +51,8 @@ export interface RenderScultaViewOptions {
 }
 
 interface ScultaCommandSpec {
-  mode: 'native' | 'npx';
+  mode: 'native' | 'npx' | 'bundled';
+  version?: string;
   command: string;
   prefixArgs: string[];
   binaryPath?: string;
@@ -210,7 +213,21 @@ async function resolveBinaryOnPath(name: string): Promise<string | undefined> {
   }
 }
 
-async function findNativeScultaBinary(env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+const scultaEnvironment = () => process.env;
+const bundledDir = (env: NodeJS.ProcessEnv) =>
+  import.meta.url.endsWith('.mjs') ? path.join(REPO_ROOT, 'sculta') : env.OPENTV_SCULTA_DIR;
+
+async function nativeVersion(command: string) {
+  try {
+    const result = await runSubprocess(command, ['--version'], { timeoutMs: 5000 });
+    return result.exitCode === 0 ? result.stdout.trim() || undefined : undefined;
+  } catch {
+    // fail-open: version metadata is optional, including for Local H3 status.
+    return undefined;
+  }
+}
+
+async function findNativeScultaBinary(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const envBin = env.SCULTA_BIN?.trim();
   if (envBin && existsSync(envBin)) {
     return envBin;
@@ -249,15 +266,26 @@ async function findNpxCommand(): Promise<string | undefined> {
   }
 }
 
-async function resolveScultaCommand(env?: NodeJS.ProcessEnv): Promise<ScultaCommandSpec | null> {
+async function resolveScultaCommand(env = scultaEnvironment(), signal?: AbortSignal): Promise<ScultaCommandSpec | null> {
+  const bundled = bundledDir(env);
   const nativeBin = await findNativeScultaBinary(env);
   if (nativeBin) {
-    return {
-      mode: 'native',
-      command: nativeBin,
-      prefixArgs: [],
-      binaryPath: nativeBin,
-    };
+    const native = { mode: 'native' as const, command: nativeBin, prefixArgs: [], binaryPath: nativeBin };
+    if (!bundled) return native;
+    try {
+      const probe = await runSubprocess(nativeBin, ['eval', '--scene', '--json', '-'], {
+        stdinText: 'b = box(1,1,1)\n', signal, timeoutMs: 10000,
+      });
+      if (probe.exitCode || !tryParseEvalJson(probe.stdout)?.ok) throw new ScultaSetupError('version');
+      return native;
+    } catch {
+      // fail-open: a stale native install can still use the packaged engine.
+      signal?.throwIfAborted();
+    }
+  }
+  if (bundled) {
+    return probeBundledSculta(bundled, signal, cli => runSubprocess(process.execPath,
+      [cli, 'eval', '--scene', '--json', '-'], { stdinText: 'b = box(1,1,1)\n', timeoutMs: 10000, signal, bundled: true }));
   }
   const npxCmd = await findNpxCommand();
   if (npxCmd) {
@@ -276,6 +304,7 @@ async function runSubprocess(
   args: string[],
   opts: {
     cwd?: string;
+    bundled?: boolean;
     stdinText?: string;
     timeoutMs?: number;
     signal?: AbortSignal;
@@ -289,7 +318,7 @@ async function runSubprocess(
     }
 
     const child = spawn(invocation.bin, invocation.args, {
-      env: buildExternalAgentEnv(process.env, undefined, invocation.spawnOptions?.env),
+      env: buildExternalAgentEnv(process.env, undefined, opts.bundled ? { ELECTRON_RUN_AS_NODE: '1' } : invocation.spawnOptions?.env),
       cwd: opts.cwd,
       stdio: [opts.stdinText === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
@@ -419,54 +448,29 @@ function formatLintSummary(parsed: ScultaEvalJson | null, rawOut: string): strin
   return segments.length > 0 ? segments.join(' | ') : undefined;
 }
 
-export async function getScultaStatus(): Promise<ScultaStatus> {
-  const [nativeBin, npxCmd] = await Promise.all([
-    findNativeScultaBinary(),
-    findNpxCommand(),
-  ]);
-  const npxAvailable = Boolean(npxCmd);
-
-  if (nativeBin) {
-    let version: string | undefined;
-    try {
-      const invocation = await agentInvocation(nativeBin, ['--version']);
-      const { stdout } = await execFileAsync(invocation.bin, invocation.args, {
-        timeout: 5000, windowsHide: true,
-        env: buildExternalAgentEnv(process.env, undefined, invocation.spawnOptions?.env),
-      });
-      version = stdout.trim() || undefined;
-    } catch {
-      version = undefined;
+export async function getScultaStatus(env = scultaEnvironment()): Promise<ScultaStatus> {
+  try {
+    const spec = await resolveScultaCommand(env);
+    if (!spec) return {
+      available: false, mode: 'missing', npxAvailable: false,
+      hint: 'Install Node.js (for npx sculta-3d) or the native Sculta binary (cargo install sculta-cli).',
+    };
+    if (spec.mode === 'bundled') return { available: true, mode: spec.mode, version: spec.version, npxAvailable: false };
+    if (spec.mode === 'npx') return {
+      available: true, mode: spec.mode, binaryPath: spec.binaryPath, version: cachedNpxVersion, npxAvailable: true,
+      hint: 'Running via npx -y -p sculta-3d sculta (WASM).',
+    };
+    const version = await nativeVersion(spec.command);
+    return { available: true, mode: spec.mode, binaryPath: spec.binaryPath, version,
+      npxAvailable: !bundledDir(env) && Boolean(await findNpxCommand()),
+      hint: 'Using native Rust sculta binary (fastest zero-GPU 3D generation).' };
+  } catch (error) {
+    if (error instanceof ScultaSetupError) return unavailableStatus(error);
+    if (error instanceof Error && 'code' in error && ['EPERM', 'EACCES'].includes(String(error.code))) {
+      return unavailableStatus(new ScultaSetupError('blocked'));
     }
-    return {
-      available: true,
-      mode: 'native',
-      binaryPath: nativeBin,
-      version,
-      npxAvailable,
-      hint: 'Using native Rust sculta binary (fastest zero-GPU 3D generation).',
-    };
+    throw error;
   }
-
-  if (npxAvailable) {
-    return {
-      available: true,
-      mode: 'npx',
-      binaryPath: npxCmd,
-      version: cachedNpxVersion,
-      npxAvailable: true,
-      hint:
-        'Running via npx -y -p sculta-3d sculta (WASM). Install native Rust binary (`cargo install sculta-cli`) for even faster runs.',
-    };
-  }
-
-  return {
-    available: false,
-    mode: 'missing',
-    npxAvailable: false,
-    hint:
-      'Neither native `sculta` nor `npx` was found on PATH. Install Node.js (for `npx -y -p sculta-3d sculta`) or `cargo install sculta-cli`.',
-  };
 }
 
 export async function buildScultaAsset(
@@ -481,7 +485,7 @@ export async function buildScultaAsset(
   }
 
   const project = await store.getProject(projectId);
-  const cmdSpec = await resolveScultaCommand(env);
+  const cmdSpec = await resolveScultaCommand(env, opts.signal);
   if (!cmdSpec) {
     throw Object.assign(new Error(
       'Sculta engine is unavailable. Install Node.js (for npx sculta-3d) or native `sculta` binary.',
@@ -493,14 +497,7 @@ export async function buildScultaAsset(
   const strict = opts.strict !== false;
   const slug = slugifyModelName(opts.name);
 
-  const scriptsDir = path.join(project.rootDir, 'assets', 'scripts');
-  const modelsDir = path.join(project.rootDir, 'assets', '3d');
-  const imagesDir = path.join(project.rootDir, 'assets', 'images');
-  await Promise.all([
-    mkdir(scriptsDir, { recursive: true }),
-    mkdir(modelsDir, { recursive: true }),
-    mkdir(imagesDir, { recursive: true }),
-  ]);
+  await prepareScultaFolders(project.rootDir, ['scripts', '3d', 'images']);
 
   const scriptRelPath = `assets/scripts/${slug}.sculta`;
   const glbRelPath = `assets/3d/${slug}.glb`;
@@ -544,7 +541,7 @@ export async function buildScultaAsset(
 
     const startedAt = Date.now();
     let execResult = await runSubprocess(cmdSpec.command, buildEvalArgs(true), {
-      cwd: project.rootDir,
+      bundled: cmdSpec.mode === 'bundled', cwd: project.rootDir,
       signal: opts.signal,
     });
 
@@ -554,7 +551,7 @@ export async function buildScultaAsset(
       /unknown|unexpected|flag|critique/i.test(execResult.stderr || execResult.stdout)
     ) {
       execResult = await runSubprocess(cmdSpec.command, buildEvalArgs(false), {
-        cwd: project.rootDir,
+        bundled: cmdSpec.mode === 'bundled', cwd: project.rootDir,
         signal: opts.signal,
       });
     }
@@ -683,7 +680,7 @@ export async function renderScultaGlbView(
     throw Object.assign(new Error(`3D model not found: ${opts.glbRelativePath}`), { code: 'SCULTA_INPUT' });
   }
 
-  const cmdSpec = await resolveScultaCommand(env);
+  const cmdSpec = await resolveScultaCommand(env, opts.signal);
   if (!cmdSpec) {
     throw Object.assign(new Error(
       'Sculta engine is unavailable. Install Node.js (for npx sculta-3d) or native `sculta` binary.',
@@ -696,7 +693,7 @@ export async function renderScultaGlbView(
     ? slugifyModelName(opts.outputName)
     : `${sanitizeFilename(glbStem)}-${views}-${randomUUID().slice(0, 6)}`;
   const previewRelPath = `assets/images/${outStem}.png`;
-  await mkdir(path.dirname(path.join(project.rootDir, previewRelPath)), { recursive: true });
+  await prepareScultaFolders(project.rootDir, ['images']);
   const { durationMs } = await withScultaOutputs(project.rootDir, async dir => {
     const absPreviewPath = path.join(dir, path.basename(previewRelPath));
 
@@ -727,7 +724,7 @@ export async function renderScultaGlbView(
           '768',
           pairedScriptPath,
         ],
-        { cwd: project.rootDir, signal: opts.signal },
+        { bundled: cmdSpec.mode === 'bundled', cwd: project.rootDir, signal: opts.signal },
       );
     } else {
       const loadScript = `m = load(${JSON.stringify(absGlbPath)})\n`;
@@ -746,7 +743,7 @@ export async function renderScultaGlbView(
           '-',
         ],
         {
-          cwd: project.rootDir,
+          bundled: cmdSpec.mode === 'bundled', cwd: project.rootDir,
           stdinText: loadScript,
           signal: opts.signal,
         },

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { z } from 'zod';
+import * as z from 'zod';
 import { isSafeRelativeAssetPath } from '../../shared/asset-urls.ts';
 import { autoLayoutStoryNodes } from '../../shared/interactive-engine.ts';
 import { INTERACTIVE_SCHEMA_VERSION, type InteractiveStoryDocument, type StoryNode } from '../../shared/interactive-types.ts';

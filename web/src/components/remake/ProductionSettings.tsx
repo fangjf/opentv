@@ -19,7 +19,7 @@ export function useProductionModels() {
     const enabled = models.filter(m => {
       if (m.providerKind === 'opendesign-account') return signedIn !== false;
       const p = providers.find(p => p.id === m.providerId);
-      return p?.enabled && (!['atlascloud', 'wavespeed', 'fal'].includes(p.kind) || p.hasApiKey);
+      return p?.enabled && (!['atlascloud', 'wavespeed', 'fal', 'imagineart'].includes(p.kind) || p.hasApiKey);
     });
     const catalog = adaptationModels(enabled);
     // The legacy catalog only contains models that can take reference frames.

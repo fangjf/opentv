@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AdaptedShotSpec } from '../../shared/remake-types.ts';
 
 const cue = z.string().trim().min(1).max(320);

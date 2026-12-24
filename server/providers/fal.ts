@@ -61,9 +61,14 @@ export async function listFalModels(options: {
         },
         signal: options.signal ?? AbortSignal.timeout(12_000),
       });
-      if (!res.ok) return [];
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        if (options.preview) throw new Error(`Catalog HTTP ${res.status}`);
+        return [];
+      }
       const body = (await res.json()) as { models?: any[]; next_cursor?: string };
-      const rows = Array.isArray(body.models) ? body.models : [];
+      if (options.preview && !Array.isArray(body?.models)) throw new Error('Invalid model catalog.');
+      const rows = Array.isArray(body?.models) ? body.models : [];
       for (const row of rows) {
         const id = typeof row?.endpoint_id === 'string' ? row.endpoint_id : typeof row?.id === 'string' ? row.id : '';
         if (!id) continue;

@@ -3,6 +3,7 @@ import type { NodeProps } from '@xyflow/react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAlignLeft from 'open-design-ui/icons/align-left';
 import RiArrowRightSLine from 'open-design-ui/icons/arrow-right-s-line';
+import RiEditLine from 'open-design-ui/icons/edit-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiGroupLine from 'open-design-ui/icons/group-line';
 import RiSparkling2Line from 'open-design-ui/icons/sparkling-2-line';
@@ -11,7 +12,12 @@ import { Button } from 'open-design-ui/button';
 import type { CanvasNodeData, ScriptShot } from '@shared/types';
 import { getMaterialCategoryIcon } from '@/components/common/MaterialVisualPreview';
 import { useAppStore } from '@/store/useAppStore';
+import shotNames from '@shared/shot-names.json';
+import { useI18n } from '@/store/useI18n';
+import { ScriptShotDialog } from './ScriptShotDialog';
+import { hasShotConflict, scriptShotPatch, shotDialogue, shotScene } from './scriptShotEdit';
 import { NodeFrame } from './NodeFrame';
+import './ScriptNode.css';
 
 const STARTER_SCRIPT_ZH =
   '雨夜霓虹街头，侦探林夜撑伞回头看向暗巷深处，女黑客苏晚手握全息终端低声警告：“只有三分钟，数据马上销毁。”';
@@ -37,7 +43,14 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const [extracting, setExtracting] = useState(false);
   const isZh = locale === 'zh-CN';
 
+  const copy = useI18n().scriptShots;
+  const [editor, setEditor] = useState<{ shot: ScriptShot; position?: number }>();
+  const busy = nodeData.status === 'running' || nodeData.status === 'queued';
+  React.useEffect(() => {
+    if (busy) setEditor(undefined);
+  }, [busy]);
   const shots = nodeData.scriptShots ?? [];
+  const conflict = !!editor && hasShotConflict(shots, editor);
   const entities = project?.entities ?? [];
   const promptTrim = (nodeData.prompt ?? '').trim();
   const outputTrim = (nodeData.outputText ?? '').trim();
@@ -46,8 +59,9 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   const handleExtract = async (overrideText?: string) => {
     const sourceText =
       overrideText?.trim() ||
-      nodeData.prompt?.trim() ||
-      nodeData.outputText?.trim() ||
+      (nodeData.mode === 'manual' && outputTrim) ||
+      promptTrim ||
+      outputTrim ||
       shots.map((s) => `${s.title}: ${s.visualPrompt || s.scene} ${s.dialogue ?? ''}`).join('\n');
     if (!sourceText.trim() || extracting) return;
     setExtracting(true);
@@ -59,23 +73,32 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   };
 
   const addShot = () => {
-    const nextIndex = shots.length + 1;
-    const newShot: ScriptShot = {
-      id: `shot-${Date.now().toString(36)}`,
-      index: nextIndex,
-      title: isZh ? `镜头 ${nextIndex}` : `Shot ${nextIndex}`,
-      scene: isZh ? '霓虹雨夜街头' : 'Neon street at night',
-      camera: 'Medium Close-Up',
-      visualPrompt: '',
-      dialogue: '',
-      durationSec: 5,
-    };
-    updateNode(id, { scriptShots: [...shots, newShot] });
+    const index = shots.reduce((max, shot) => Math.max(max, shot.index), 0) + 1;
+    setEditor({ shot: {
+      id: 'shot-' + (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)),
+      index, title: shotNames[locale].shot + ' ' + index,
+      scene: '', visualPrompt: '', dialogue: '', durationSec: 5,
+    } });
   };
 
+  const saveShot = (shot: ScriptShot) => {
+    if (!editor || conflict) return;
+    const patch = scriptShotPatch(shots, editor, shot);
+    if (patch) updateNode(id, patch, true, true);
+    setEditor(undefined);
+  };
+
+  const manualButton = (
+    <Button type="button" variant="plain" size="xs" className="otv-empty-try-row" disabled={busy}
+      onClick={e => { e.stopPropagation(); addShot(); }}>
+      <RiAddLine size={13} aria-hidden="true" />
+      <span className="otv-empty-try-label">{copy.add}</span>
+      <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
+    </Button>
+  );
+
   const handleGenerateShotsFromScript = () => {
-    const existing = nodeData.prompt?.trim();
-    if (!existing) {
+    if (!promptTrim) {
       const starter = isZh ? STARTER_SCRIPT_ZH : STARTER_SCRIPT_EN;
       updateNode(id, { prompt: starter });
       selectNode(id);
@@ -85,7 +108,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
   };
 
   const handleQuickExtract = () => {
-    const existing = nodeData.prompt?.trim() || nodeData.outputText?.trim();
+    const existing = promptTrim || outputTrim;
     if (!existing) {
       const starter = isZh ? STARTER_SCRIPT_ZH : STARTER_SCRIPT_EN;
       updateNode(id, { prompt: starter });
@@ -109,35 +132,22 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
     >
       {shots.length > 0 ? (
         <div className="nodrag nowheel" style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', maxHeight: 224, overflowY: 'auto' }}>
-          {shots.map((shot) => (
-            <div key={shot.id} className="otv-shot-mini">
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--od-space-6)', minWidth: 0 }}>
-                <span
-                  style={{
-                    fontSize: 'var(--od-text-xs)',
-                    fontWeight: 600,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                  }}
-                  title={`#${shot.index} ${shot.title}`}
-                >
-                  #{shot.index} {shot.title}
+          {shots.map((shot, position) => {
+            const dialogue = shotDialogue(shot);
+            return (
+              <Button key={shot.id + ':' + position} type="button" variant="plain" className="otv-shot-mini" disabled={busy}
+                title={copy.edit} onClick={() => setEditor({ shot, position })}>
+                <span className="otv-shot-header">
+                  <strong>#{shot.index} {shot.title}</strong>
+                  <span>{shot.durationSec}s</span>
+                  <RiEditLine size={13} aria-hidden="true" />
                 </span>
-                <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)', flexShrink: 0 }}>
-                  {shot.durationSec}s
-                </span>
-              </div>
-              <span className="otv-muted" style={{ fontSize: 'var(--od-text-xs)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                {shot.scene || shot.visualPrompt}
-              </span>
-              {shot.dialogue && (
-                <span className="otv-subtle" style={{ fontSize: 'var(--od-text-xs)' }}>
-                  “{shot.dialogue}”
-                </span>
-              )}
-            </div>
-          ))}
+                {shot.camera && <span className="otv-subtle">{shot.camera}</span>}
+                <span className="otv-muted">{shotScene(shot)}</span>
+                {dialogue && <span className="otv-subtle">{dialogue}</span>}
+              </Button>
+            );
+          })}
         </div>
       ) : showEmptyTry ? (
         <div className="otv-media-empty otv-media-empty-rich otv-script-empty-rich" style={{ minHeight: 236 }}>
@@ -150,6 +160,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
           <div className="otv-empty-try-section nodrag">
             <span className="otv-empty-try-kicker">{isZh ? '尝试：' : 'Try:'}</span>
             <div className="otv-empty-try-list">
+              {manualButton}
               <Button
                 type="button"
                 variant="plain"
@@ -242,22 +253,7 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
               <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
             </Button>
 
-            <Button
-              type="button"
-              variant="plain"
-              size="xs"
-              className="otv-empty-try-row"
-              onClick={(e) => {
-                e.stopPropagation();
-                addShot();
-              }}
-            >
-              <RiAddLine size={13} aria-hidden="true" />
-              <span className="otv-empty-try-label">
-                {isZh ? '手动添加分镜' : 'Add Shot Manually'}
-              </span>
-              <RiArrowRightSLine size={12} className="otv-empty-try-arrow" aria-hidden="true" />
-            </Button>
+            {manualButton}
 
             <Button
               type="button"
@@ -296,9 +292,9 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
 
       {shots.length > 0 && (
         <div className="otv-node-footer-actions nodrag">
-          <Button type="button" variant="secondary" size="sm" onClick={addShot} style={{ flex: '1 1 0', height: 32 }}>
+          <Button type="button" variant="secondary" size="sm" onClick={addShot} disabled={busy} style={{ flex: '1 1 0', height: 32 }}>
             <RiAddLine size={12} aria-hidden="true" />
-            <span>{isZh ? `添加分镜 (${shots.length})` : `Add Shot (${shots.length})`}</span>
+            <span>{copy.append} ({shots.length})</span>
           </Button>
           <Button
             type="button"
@@ -309,9 +305,13 @@ export const ScriptNode: React.FC<NodeProps> = ({ id, data, selected }) => {
             onClick={() => void handleExtract()}
           >
             {!extracting && <RiGroupLine size={12} aria-hidden="true" />}
-            <span>{isZh ? '提取角色' : 'Entities'}</span>
+            <span>{copy.entities}</span>
           </Button>
         </div>
+      )}
+      {editor && !busy && (
+        <ScriptShotDialog shot={editor.shot} adding={editor.position === undefined} story={promptTrim}
+          conflict={conflict} onSave={saveShot} onCancel={() => setEditor(undefined)} />
       )}
     </NodeFrame>
   );

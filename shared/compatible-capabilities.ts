@@ -55,9 +55,10 @@ function audioControl(...values: unknown[]): VideoAudioCapability | undefined {
 function resolveAudioControl(id: string, { protocol, declared }: CompatibleModelInfo): VideoAudioCapability {
   if (protocol === 'runway-video' || protocol === 'sync-lipsync' || declared.supportsAudioOutput === false) return 'unsupported';
   if (protocol === 'ark-video') {
-    if (/^(?:doubao-)?seedance[-.]1[-.]0(?:-|$)/i.test(id)) return 'unsupported';
+    const family = id.replace(/^(?:doubao|dreamina)-/i, '');
+    if (/^seedance[-.]1[-.]0(?:-|$)/i.test(family)) return 'unsupported';
     if (declared.audioControl) return declared.audioControl;
-    if (/^(?:doubao-)?seedance[-.](?:1[-.]5|2[-.][05])(?:-|$)/i.test(id)) return 'toggle';
+    if (/^seedance[-.](?:1[-.]5|2[-.][056])(?:-|$)/i.test(family)) return 'toggle';
   }
   // Output metadata alone says nothing about accepting a generate_audio parameter.
   if (protocol === 'openai-videos') return declared.audioControl ?? 'unknown';
@@ -355,6 +356,7 @@ function resolveModel(
     model.capabilities = {
       aspectRatios: ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4'], ...model.capabilities,
       ...(/-(flash|fast|mini)-/i.test(id) && { resolutions: ['480p', '720p'] }),
+      ...(/^dreamina-seedance-2-6(?:-\d{6})?$/i.test(id) && { resolutions: ['720p', '1080p'] }),
       supportsFirstFrame: model.supportedModes.includes('image-to-video'),
       maxInputImages: model.supportsReferenceImages ? max : model.supportsFirstLastFrame ? 2
         : model.supportedModes.includes('image-to-video') ? 1 : 0,

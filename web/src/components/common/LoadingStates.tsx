@@ -1,3 +1,4 @@
+import { formatProgress } from '@/i18n/job-progress';
 import { visibleInterval } from '@/utils/visibleInterval';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import RiBox3Line from 'open-design-ui/icons/box-3-line';
@@ -196,10 +197,11 @@ export const NodeGenerationOverlay: React.FC<NodeGenerationOverlayProps> = ({
     }, 1000);
   }, [startMs, isQueued]);
 
+  const locale = useAppStore(s => s.locale);
   const qCopy = getQueueCopy(isZh);
   const stageMessage = isQueued
-    ? formatQueuedReason(job, isZh)
-    : job?.message || qCopy.generating;
+    ? formatQueuedReason(job, locale)
+    : job?.message ? formatProgress(job.message, locale) : qCopy.generating;
 
   const hasDeterminateProgress =
     !isQueued &&

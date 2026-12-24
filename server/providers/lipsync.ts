@@ -14,7 +14,7 @@ import { readBoundedResponse } from '../projects/prism-templates.ts';
 import { proxyOptions } from './compatible-proxy.ts';
 import { compatibleFetch } from './compatible.ts';
 import type { VideoGenerationRequest } from './store.ts';
-import { acceptedVideo, submitVideoOnce, videoForm, type VideoLookup, type VideoSubmissions } from './video-submission.ts';
+import { acceptedVideo, submitVideoOnce, videoChannelHash, videoForm, type VideoLookup, type VideoSubmissions } from './video-submission.ts';
 
 type Options = VideoGenerationRequest & {
   providerId: string; baseUrl: string; apiKey: string; model: string; descriptor: ModelDescriptor;
@@ -78,7 +78,7 @@ function endpoint(base: string) {
 }
 
 async function request(url: string, key: string, signal: AbortSignal, upload?: {
-  body: FormData; idempotencyKey: string; rejected: () => void;
+  body: FormData; idempotencyKey: string; rejected: () => Promise<void>;
 }) {
   const headers = new Headers({ 'x-api-key': key.trim() });
   if (upload) headers.set('Idempotency-Key', createHash('sha256').update(upload.idempotencyKey).digest('hex'));
@@ -91,7 +91,6 @@ async function request(url: string, key: string, signal: AbortSignal, upload?: {
     if (!response.ok) {
       if (upload && [400, 401, 402, 403, 413, 415, 422, 429].includes(response.status)) {
         rejection = response.status;
-        upload.rejected();
       }
       await response.body?.cancel();
       throw new Error();
@@ -100,6 +99,7 @@ async function request(url: string, key: string, signal: AbortSignal, upload?: {
     if (typeof job?.id !== 'string' || !ids.test(job.id)) throw new Error();
     return job as { id: string; status?: string; model?: string; outputUrl?: unknown; error?: unknown };
   } catch {
+    if (rejection) await upload?.rejected();
     signal.throwIfAborted();
     if (rejection) throw new Error('Sync submission rejected (HTTP ' + rejection + ').');
     throw new Error(upload ? 'Sync submission not confirmed. Check Sync before submitting again.' : 'Could not check the Sync task.');
@@ -135,7 +135,16 @@ export async function generateSyncVideo(opts: Options, tasks: VideoSubmissions) 
       rejected();
       throw error;
     }
-    initial = await request(url, apiKey, signal, { body, idempotencyKey, rejected });
+    const replacement = opts.editReplacement;
+    const channel = replacement?.rotateSync && videoChannelHash(providerId, 'sync-lipsync', opts.baseUrl, apiKey);
+    const attempt = channel && replacement?.attempts?.[channel];
+    initial = await request(url, apiKey, signal, {
+      body, idempotencyKey: attempt ? idempotencyKey + ':' + attempt : idempotencyKey,
+      rejected: async () => {
+        rejected();
+        if (channel) await replacement?.rejected(channel);
+      },
+    });
     return initial.id;
   });
   return acceptedVideo(opts, tasks, 'sync-lipsync', id, signal, ctx => lookupSyncVideo(ctx, id, ffmpeg, durationSec, initial));

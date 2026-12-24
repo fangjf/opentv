@@ -1,0 +1,8 @@
+{
+  "publicMedia": {
+    "zh-CN": "ImagineArt 只接受公网 HTTPS 媒体链接。请移除本地文件和画布上生成的媒体，或更换渠道。",
+    "en-US": "ImagineArt needs public https:// URLs for input media. Remove local files and media generated on the canvas, or choose another provider.",
+    "ja-JP": "ImagineArt では公開 HTTPS リンクのメディアのみ使用できます。ローカルファイルやキャンバスで生成したメディアを削除するか、別のプロバイダーを選んでください。",
+    "ko-KR": "ImagineArt는 공개 HTTPS 미디어 링크만 지원합니다. 로컬 파일과 캔버스에서 생성한 미디어를 제거하거나 다른 제공업체를 선택하세요."
+  }
+}

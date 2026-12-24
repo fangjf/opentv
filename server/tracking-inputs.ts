@@ -106,6 +106,9 @@ export interface ToolCallFinished {
 export type GenerationStage = 'prepare' | 'queue' | 'submit' | 'generate' | 'save';
 
 export interface GenerationFinished {
+  nodeDigest?: string;
+  requestedCount?: number;
+  succeededCount?: number;
   failureStage?: GenerationStage | 'read' | 'upload' | 'quote' | 'poll' | 'download';
   videoFrames?: { first: boolean; last: boolean };
   upstreamErrorCode?: string;
@@ -142,6 +145,7 @@ export interface ExportFinished {
   durationMs: number;
   outcome: 'success' | 'failure' | 'cancelled';
   clipCount?: number;
+  assetReadFailed?: boolean;
   hasSubtitles?: boolean;
   error?: unknown;
   ctx?: RequestTrackingContext;

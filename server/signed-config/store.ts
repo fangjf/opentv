@@ -3,7 +3,7 @@ import { randomUUID, type KeyObject } from 'node:crypto';
 import { lstatSync, readFileSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import * as z from 'zod';
 import { OPENTV_R2_PUBLIC_ORIGIN } from '../../shared/prism-templates.ts';
 import { defaultRuntimeConfig, type RuntimeConfig } from '../../shared/runtime-config.ts';
 import { resolveOpenTvHome } from '../mcp/runtime-state.ts';

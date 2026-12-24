@@ -22,6 +22,7 @@ export interface VideoGenerationRequest {
   onTerminalError?: (error: unknown) => void;
   onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
   requiredProviderId?: string;
+  videoBatch?: import('../workflows/video-batch.ts').VideoBatchItem;
   onReceipt?: (receipt: VideoReceipt) => Promise<void>;
   model?: string;
   mode?: string;

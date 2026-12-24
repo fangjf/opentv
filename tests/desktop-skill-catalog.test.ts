@@ -57,16 +57,23 @@ test('offline startup filters community entries from an unfiltered legacy disk s
   const key = createHash('sha256').update(catalogUrl).digest('hex').slice(0, 16);
   const cache = path.join(options.homeDir, 'skills-cache');
   await mkdir(cache, { recursive: true });
-  assert.ok(newer.skills.some(skill => skill.author?.official === false));
+  const community = newer.skills.find(skill => skill.author?.official === false);
+  assert.ok(community);
+  const legacy = { ...newer, skills: [...newer.skills, {
+    ...community, id: 'cached-only-community', resourceSlug: 'cached-only-community', slashCommand: '/cached-only-community',
+  }] };
   await writeFile(path.join(cache, 'catalog-' + key + '.json'), JSON.stringify({
-    catalogUrl, fetchedAt: newer.generatedAt, manifest: newer,
+    catalogUrl, fetchedAt: newer.generatedAt, manifest: legacy,
   }));
   const store = new SkillStore({ ...options, fetcher: offline });
   const result = await store.listCatalog();
   assert.equal(result.source.mode, 'cached');
   assert.equal(result.source.catalogVersion, newer.catalogVersion);
   assert.deepEqual(result.skills.filter(s => s.origin !== 'community').map(s => s.id), newer.skills.filter(s => s.author?.official === true).map(s => s.id));
-  assert.equal(result.skills.filter(s => s.origin === 'community').length, 1);
+  assert.deepEqual(
+    result.skills.filter(s => s.origin === 'community').map(s => s.id).sort(),
+    bundled.skills.filter(s => s.author?.official === false).map(s => s.id).sort(),
+  );
 });
 
 test('slow automatic catalog reads share one short deadline and reuse the fallback', async t => {

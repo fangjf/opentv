@@ -88,7 +88,7 @@ test('Agent composer streams accepted turns, asks in order and recovers after di
           if (target) return json({ target: targetFor(target[1]) });
           switch (url) {
             case '/api/settings': return json({ telemetryEnabled: false });
-            case '/api/account/status': return json({ signedIn: true, userId: 'fixture-user', workspaceId: 'fixture-workspace' });
+            case '/api/account/status': return json({ signedIn: true, userId: 'fixture-user', workspaceId: 'fixture-workspace', activeWorkspace: { workspaceId: 'fixture-workspace' } });
             case '/api/models': return json([...models, ...compatible]);
             case '/api/projects': return json(req.method === 'POST' ? { project, canvas } : stageMode ? [project] : []);
             case '/api/projects/' + projectId: return json({ project, activeCanvas: canvas });
@@ -301,10 +301,12 @@ test('Agent composer streams accepted turns, asks in order and recovers after di
     undo.resolve();
   }
   snapshot({ canUndoDeletion: false });
-  const fallback = 'https://go.open-design.ai/';
+  const dashboard = 'https://open-design.ai/cloud/dashboard?billing=';
+  const fallback = dashboard + 'recharge&workspaceId=fixture-workspace';
   for (const [rechargeUrl, expected] of [
     ['https://billing.open-design.ai/top-up', 'https://billing.open-design.ai/top-up'],
     ['https://open-design.ai/plans', 'https://open-design.ai/plans'],
+    ['', fallback],
     ['javascript:void(0)', fallback],
     ['http://open-design.ai/top-up', fallback],
     ['https://user:pass@open-design.ai/top-up', fallback],
@@ -312,7 +314,7 @@ test('Agent composer streams accepted turns, asks in order and recovers after di
     ['https://other-open-design.ai/top-up', fallback],
   ]) {
     await send('Billing');
-    const link = rechargeUrl.includes('billing.') ? { recharge_url: rechargeUrl } : { rechargeUrl };
+    const link = rechargeUrl.includes('billing.') ? { recharge_url: rechargeUrl } : rechargeUrl ? { rechargeUrl } : {};
     await finish('billing error', 'insufficient_balance', { resetAt: '2030-12-01T00:00:00Z', ...link });
     await visible('Insufficient plan allowance');
     await visible('Insufficient credits');
@@ -323,6 +325,13 @@ test('Agent composer streams accepted turns, asks in order and recovers after di
       return document.body.dataset.opened;
     });
     assert.equal(opened, expected);
+  }
+  for (const rechargeUrl of [undefined, 'https://example.invalid/plan', 'https://billing.open-design.ai/plan']) {
+    await send('Upgrade');
+    await finish('tier error', 'tier_limit_exceeded', { rechargeUrl });
+    const link = await page.waitForSelector('[role=alert] a[data-hook-id=agent_upgrade]');
+    assert.equal(await link!.evaluate(el => (el as HTMLAnchorElement).href),
+      rechargeUrl?.includes('billing.') ? rechargeUrl : dashboard + 'plan&workspaceId=fixture-workspace');
   }
   await send('Limited');
   await finish('rate error', 'rate_limited');

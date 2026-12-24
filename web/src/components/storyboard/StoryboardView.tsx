@@ -350,7 +350,7 @@ export const StoryboardView: React.FC = () => {
     }
   };
 
-  const stitchPlan = canvasSources(nodes, true);
+  const stitchPlan = canvasSources(nodes, true, canvas?.edges);
   const handleStitchAll = async () => {
     if (stitchPlan.blocked) return;
     setAddMenuOpen(false);

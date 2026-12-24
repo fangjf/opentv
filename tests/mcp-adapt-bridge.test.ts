@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { Hono } from 'hono';
+import { registerRemakeRoutes } from '../server/remake/routes.ts';
 import { ProjectStore } from '../server/projects/store.ts';
 import type { ProviderService } from '../server/providers/store.ts';
 import { AdaptService } from '../server/remake/adapt.ts';
@@ -15,10 +17,12 @@ import {
   type McpDeps,
 } from '../server/mcp/tools.ts';
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, mode?: string) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'opentv-mcp-adapt-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const projectStore = new ProjectStore(root);
+  const projectStore = new ProjectStore(root, {
+    hosted: mode === 'host', settingsLocale: async () => mode === 'host' ? 'ko-KR' : mode === 'system' ? 'system' : undefined,
+  });
   const providers = {
     listModels: async () => [
       { id: 'opendesign:happywan', modality: 'video', supportsAudioOutput: true, available: true, capabilities: { durations: [2, 3, 4, 5] } },
@@ -93,7 +97,7 @@ async function setup(t: TestContext) {
         shots: [
           {
             index: 1,
-            title: '众人避让',
+            title: mode ? undefined : '众人避让',
             sceneId: 's1',
             characterIds: ['c1', 'c2'],
             durationSec: 4,
@@ -258,3 +262,43 @@ test('MCP adapt tools enforce projectScope isolation and reject unsafe paths', a
   const badPath = await callOpenTvMcpTool('opentv_adapt_analyze', { filePath: '/etc/passwd' }, deps);
   assert.equal(badPath.isError, true);
 });
+
+for (const mode of ['system', 'unset', 'host', 'mcp']) {
+  test('draft and production labels use the request locale with ' + mode, async t => {
+    const { deps, projectStore, adaptService } = await setup(t, mode);
+    const app = new Hono();
+    registerRemakeRoutes(app, { hosted: mode === 'host', store: projectStore, providers: deps.providers, adaptService });
+    const scope = { accountId: 'user', workspaceId: 'studio' };
+    const scoped = <T>(run: () => T) => mode === 'host' ? projectStore.withUserDataScope(scope, run) : run();
+    const { analysis } = await scoped(() => adaptService.analyzeReference({
+      storyText: '众人皆怕冷面顾临，他却暗中停下做出细微温柔举动，门后的同伴陈羽眼神一滞起疑。',
+    }));
+    const analysisId = analysis.id;
+    for (const [locale, title, name, voice] of [
+      ['en-US', 'Shot 1', 'Adaptation Workflow', 'Voiceover'], ['zh-CN', '第 1 镜', '改编工作流画布', '配音'],
+      ['ja-JP', 'カット 1', '翻案ワークフロー', '吹き替え'], ['ko-KR', '샷 1', '각색 워크플로', '더빙'],
+    ]) await t.test(locale, async () => {
+      const post = async (action: string, body: object) => {
+        if (mode === 'mcp') {
+          const result = await callOpenTvMcpTool('opentv_adapt_' + action.replace('-', '_'), body, { ...deps, locale });
+          assert.ok(!result.isError, JSON.stringify(result.content));
+          return result.structuredContent;
+        }
+        const response = await scoped(() => app.request('/api/remake/adapt/' + action, {
+          method: 'POST', headers: { host: 'localhost:3000', 'content-type': 'application/json' },
+          body: JSON.stringify({ ...body, locale }),
+        }));
+        const data = await response.json();
+        assert.equal(response.status, 201, JSON.stringify(data));
+        return data;
+      };
+      const { draft } = await post('draft-script', { analysisId, suggestionId: 'sug_1', shotCount: 4 });
+      const { workflow } = await post('build-workflow', {
+        analysisId, runId: draft.runId, videoModel: 'opendesign:happywan', audioSyncMode: 'tts',
+      });
+      const canvas = await projectStore.getCanvas(workflow.projectId, workflow.canvasId);
+      assert.deepEqual([draft.shots[0].title, draft.shots[1].title, canvas.name,
+        canvas.nodes.find(n => n.type === 'audio')?.data.label], [title, '反常举动与起疑', name, 'S02 ' + voice + ' · 林舟']);
+    });
+  });
+}

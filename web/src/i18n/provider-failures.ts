@@ -21,6 +21,7 @@ export function resolveProviderDisplayName(
   if (providerId === 'atlascloud') return 'AtlasCloud';
   if (providerId === 'fal') return 'fal.ai';
   if (providerId === 'wavespeed') return 'WaveSpeedAI';
+  if (providerId === 'imagineart') return 'ImagineArt';
   if (providerId === 'openai') return 'OpenAI';
   if (providerId === 'openrouter') return 'OpenRouter';
   if (providerId === 'gemini') return 'Gemini';

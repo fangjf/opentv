@@ -1,7 +1,7 @@
 import { amrHeaders } from './amr-request.ts';
 import { contentPolicyCategory } from '../../shared/content-policy.ts';
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
+import * as z from 'zod';
 import { safeRechargeUrl, type LinkBilling } from '../../shared/link-billing.ts';
 import { readErrorBody } from './error-body.ts';
 
@@ -87,7 +87,7 @@ const resetTime = z.string().max(40).datetime({ offset: true })
 export const storedLinkBilling = z.object({
   code: billingCode,
   resetAt: resetTime,
-  rechargeUrl: z.unknown().optional().transform(value => safeRechargeUrl(value)),
+  rechargeUrl: z.unknown().optional().transform(value => safeRechargeUrl(value, '')),
 });
 
 const linkFailure = z.object({
@@ -130,7 +130,7 @@ export class LinkError extends Error {
       this.billing = {
         code,
         resetAt: failure?.details?.reset_at,
-        rechargeUrl: safeRechargeUrl(failure?.details?.recharge_url),
+        rechargeUrl: safeRechargeUrl(failure?.details?.recharge_url, ''),
       };
     }
   }

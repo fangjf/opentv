@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import JSZip from 'jszip';
 import { createServer } from './fixtures/server.ts';
 import { resolveTimelineClipMediaCandidates } from '../web/src/components/workbenches/videoeditor/timelineUtils.ts';
-import { exportProjectZip, importProjectZip } from '../server/projects/archive.ts';
+import { exportProjectZip, importCanvasFromZip, importProjectZip } from '../server/projects/archive.ts';
 import type { CanvasNode, ImportedBlockedNode, ProjectMetadata } from '../shared/types.ts';
 
 async function serverFixture(t: TestContext, canAccessProject?: (req: Request, id: string) => boolean) {
@@ -290,6 +290,9 @@ test('importProjectZip resets transient running/queued/failed node states and cl
   const { project, canvas } = await store.createProject({
     name: 'Transient Source',
     initialNodes: [
+      { id: 'waiting', type: 'video', position: { x: 0, y: 240 }, data: {
+        label: 'Waiting', nodeType: 'video', status: 'waiting', lastJobId: 'check', videoOrderCheck: { orderId: 'old', jobId: 'check' },
+      } },
       {
         id: 'n-running-empty',
         type: 'image',
@@ -345,6 +348,14 @@ test('importProjectZip resets transient running/queued/failed node states and cl
 
   assert.equal(byId.get('n-queued-text')?.status, 'completed');
   assert.ok(canvas.id);
+  const copied = await importCanvasFromZip(store, project.id, buffer);
+  const template = await server.templateStore.saveTemplate({ name: 'Transient', nodes: canvas.nodes, edges: [] });
+  const cloned = await server.templateStore.instantiateCanvas(store, project.id, template.id);
+  for (const doc of [imported.canvas, copied, cloned.canvas]) {
+    const video = doc.nodes.find(n => n.type === 'video')!;
+    assert.equal(video.data.lastJobId, undefined);
+    assert.equal(video.data.videoOrderCheck, undefined);
+  }
 });
 
 test('POST /api/projects/:id/export honors JSON options and POST /api/projects/import reports blockedNodes', async (t) => {

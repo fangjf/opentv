@@ -135,7 +135,9 @@ test('Mac never hands a ZIP to Squirrel before the final online check and waits 
         else this.emit(mode === 'no-offer' ? 'update-not-available' : 'update-downloaded');
       },
     });
+    const downloads = [];
     const updates = createDesktopUpdates({
+      report: event => { if (event.type === 'download_finished') downloads.push(event.outcome); },
       packaged: true, platform: 'darwin', signed: async () => true, nativeMacUpdater: native,
       load: async () => updater, showReady() {},
     });
@@ -148,6 +150,7 @@ test('Mac never hands a ZIP to Squirrel before the final online check and waits 
       reason => actions.push(reason), { report: event => events.push(event), staged: () => updates.staged, flush: async () => {} },
       updates.prepareInstall);
     await shutdown.restartAndInstall(updater, '1.0.1');
+    assert.deepEqual(downloads, ['success']);
     assert.equal(handoffs, ['same', 'signature', 'no-offer'].includes(mode) ? 1 : 0);
     for (const name of ['update-downloaded', 'update-not-available', 'error']) assert.equal(native.listenerCount(name), 0);
     assert.equal(Boolean(updates.staged), mode === 'same' || mode === 'offline');

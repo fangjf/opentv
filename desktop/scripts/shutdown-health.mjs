@@ -48,6 +48,24 @@ export function testShutdownHealth(desktopFixture) {
     return { ...f, reporter, file: path.join(f.logs, 'sentry', 'stable', 'outbox.json') };
   }
 
+  test('only explicit cancellations stay local while ambiguous aborts retain session counts and reports', async t => {
+    const items = [];
+    const f = await diagnosticsFixture(t, async (_, init) => {
+      items.push(JSON.parse(init.body.split('\n')[2]));
+      return new Response(null);
+    });
+    await f.bridge.rendererError('unhandled_rejection', { name: 'Error', localOnly: true });
+    f.runtime.emit('unhandledRejection', new DOMException('deadline', 'AbortError'));
+    await f.reporter.flush();
+    assert.equal(items.length, 2);
+    assert.equal(items[0].status, 'ok');
+    assert.equal(items[1].tags.process_role, 'main');
+    assert.equal(items[1].exception.values[0].type, 'AbortError');
+    assert.match(readFileSync(path.join(f.logs, 'renderer.log'), 'utf8'), /unhandled_rejection/);
+    assert.match(readFileSync(path.join(f.logs, 'main.log'), 'utf8'), /unhandled_rejection/);
+    assert.equal(JSON.parse(readFileSync(path.join(f.logs, 'sentry', 'stable', 'session.json'), 'utf8')).errors, 2);
+  });
+
   for (const reason of ['clean-exit', 'killed', 'crashed', 'oom', 'destroyed']) {
     test('pending quit records renderer evidence without recovery for ' + reason, async t => {
       const stopping = Promise.withResolvers();

@@ -49,8 +49,8 @@ export function resolvePiTransport(providerId: string | undefined, baseUrl: stri
 }
 
 // One source per turn. Bind the URL and credential to the same profile snapshot.
-export function createVelaModelSource(profile = getAgentLinkProfile()): AgentModelSource {
-  const link = createLink(() => profile);
+export function createVelaModelSource(profile = getAgentLinkProfile(), catalogLoader?: Parameters<typeof createLink>[1]): AgentModelSource {
+  const link = createLink(() => profile, catalogLoader);
   return {
     id: 'opentv-vela',
     async workspaceId() { return (await profile)?.workspaceId; },

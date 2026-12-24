@@ -63,7 +63,7 @@ export async function spawnLocalFilesToCanvas(
     if (cls.isTextContent) {
       try {
         const rawText = await file.text();
-        const textData = buildTextNodeDataFromContent(rawText, file.name);
+        const textData = buildTextNodeDataFromContent(rawText, file.name, store.locale);
         const created = useAppStore.getState().addNode(textData.nodeType, {
           position,
           data: {

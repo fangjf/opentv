@@ -1,3 +1,4 @@
+import { errorLimit } from './sentry-limit.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { release as kernelRelease } from 'node:os';
@@ -49,6 +50,7 @@ export function createReporter(options: {
   const file = path.join(dir, 'outbox.json');
   const enabled = () => Boolean(target && options.allowed());
   const budgetFile = path.join(dir, 'attempts.json');
+  const limit = errorLimit(dir, release);
   const attempts: number[] = [];
   const breadcrumbs: object[] = [];
   let queue: Pending[] = [];
@@ -57,18 +59,33 @@ export function createReporter(options: {
   let controller = new AbortController();
   const save = () => persist(file, queue.length ? { key, queue } : null);
 
+  const isError = (item: Pending) => item.type === 'event' && (item.payload as { level?: string })?.level === 'error';
+  const isBoundary = (item: Pending) => isError(item) &&
+    (item.payload as { exception?: { values?: { value?: string }[] } }).exception?.values?.[0]?.value === 'route_boundary';
+  let retryErrorsAt = 0;
   async function drain() {
     if (options.ready) await options.ready;
+    let deferErrors = false;
     while (target && queue.length && enabled()) {
-      const item = queue[0];
       const now = Date.now();
+      // Keep fatal and session order, including when replaying a saved outbox.
+      const item = queue.find(entry => !isError(entry)) ??
+        (!deferErrors && now >= retryErrorsAt ? queue.find(isBoundary) ?? queue[0] : undefined);
+      if (!item) return;
       while (attempts.length && attempts[0] <= now - 60000) attempts.shift();
       if (attempts.length >= 20) return;
+      const nonfatal = isError(item);
+      if (nonfatal && !limit.attempt(isBoundary(item) ? 'boundary' : 'ordinary')) {
+        queue = queue.filter(entry => entry !== item);
+        save();
+        continue;
+      }
       attempts.push(now);
       // A crash loop can restart the main process many times in one minute.
       persist(budgetFile, attempts);
       const header = { sent_at: new Date(now).toISOString(), event_id: item.type === 'event' ? item.id : undefined };
       const body = [header, { type: item.type }, item.payload].map(part => JSON.stringify(part)).join('\n') + '\n';
+      let status: number;
       try {
         const response = await options.transport(target.envelope, {
           method: 'POST', redirect: 'error', credentials: 'omit', cache: 'no-store', body,
@@ -78,8 +95,16 @@ export function createReporter(options: {
           },
           signal: AbortSignal.any([AbortSignal.timeout(3000), controller.signal]),
         });
-        if (response.status >= 500 || [407, 408, 429].includes(response.status)) return;
-      } catch { return; }
+        status = response.status;
+      } catch {
+        status = 0;
+      }
+      if (!status || status >= 500 || [407, 408, 429].includes(status)) {
+        if (!nonfatal) return;
+        deferErrors = true;
+        retryErrorsAt = Date.now() + 60_000;
+        if (status !== 429) continue;
+      }
       queue = queue.filter(entry => entry !== item);
       save();
     }
@@ -87,7 +112,11 @@ export function createReporter(options: {
 
   function send(type: Pending['type'], payload: object, id = randomUUID().replaceAll('-', '')) {
     if (!enabled()) return;
-    queue = [...queue.slice(-19), { at: Date.now(), id, type, payload }];
+    queue.push({ at: Date.now(), id, type, payload });
+    if (queue.length > 20) {
+      const ordinary = queue.findIndex(entry => isError(entry) && !isBoundary(entry));
+      queue.splice(ordinary >= 0 ? ordinary : Math.max(0, queue.findIndex(isError)), 1);
+    }
     save();
     sending ??= drain().finally(() => { sending = undefined; });
   }
@@ -100,8 +129,10 @@ export function createReporter(options: {
       queue = [];
       breadcrumbs.length = 0;
       attempts.length = 0;
+      retryErrorsAt = 0;
       persist(budgetFile, null);
       session.forget();
+      limit.forget();
       save();
     } else if (!active) {
       active = true;
@@ -124,10 +155,13 @@ export function createReporter(options: {
     sync,
     end() { if (enabled()) session.end(); else sync(); },
     flush: () => sending,
-    capture(role: Role, reason: string, fault: Fault, incidentId: string, fatal: boolean) {
+    capture(role: Role, reason: string, fault: Fault, incidentId: string, fatal: boolean, localOnly = false) {
       sync();
       if (!active) return;
       session.error(fatal);
+      if (!fatal && localOnly) return;
+      const skipped = fatal ? 0 : limit.admit(role, reason, fault);
+      if (skipped === undefined) return;
       const event_id = randomUUID().replaceAll('-', '');
       const frames = fault.locations.map(({ file, line, column }) => ({
         filename: 'app:///' + file, abs_path: 'app:///' + file, lineno: line, colno: column, in_app: true,
@@ -137,6 +171,7 @@ export function createReporter(options: {
       }));
       const timestamp = Date.now() / 1000;
       send('event', {
+        extra: skipped ? { suppressed_since_last_event: skipped } : undefined,
         event_id, timestamp, release, environment: channel, platform: 'javascript', level: fatal ? 'fatal' : 'error',
         // Stackless stalls from different processes must not collapse into a single issue.
         fingerprint: !fatal && (reason === 'event_loop_stall' || reason === 'unresponsive') ? [role, reason] : undefined,

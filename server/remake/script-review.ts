@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { planShotTiming } from '../../shared/adapt-timing.ts';
 import { dialogueText } from '../../shared/scene-dialogue.ts';
 import type { AdaptedCharacterSpec, AdaptedSceneSpec, AdaptedShotSpec } from '../../shared/remake-types.ts';

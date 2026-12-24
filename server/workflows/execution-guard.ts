@@ -5,6 +5,7 @@ import type { CanvasDocument } from '../../shared/types.ts';
 import { CanvasRevisionConflictError } from '../projects/store.ts';
 
 export interface ExecutionOptions {
+  locale?: string;
   referenceReviews?: ReadonlyMap<string, import('../../shared/video-references.ts').ReferenceReview>;
   upscales?: ReadonlyMap<string, import('../../shared/runway.ts').UpscaleReview | import('../../shared/video-upscale.ts').VideoUpscaleReview>;
   onRejected?: (revision: string, canvas?: CanvasDocument) => void;
@@ -138,12 +139,14 @@ export class ExecutionReceipt {
     if (await this.pendingJob() === prior) await this.release();
   }
 
-  async check(recoveringJobId?: string) {
+  async check(recoveringJobId?: string, deliveringBatch = false) {
     const pending = await this.pendingJob();
     if (pending && pending !== recoveringJobId) {
       throw new Error(`Job ${pending} is running or its result is unknown. Check job and provider status. Do not retry automatically. After verification, regenerate manually in Studio.`);
     }
-    await this.checkCompleted();
+    // A crash can occur after renaming the receipt but before the saved order
+    // is delivered. Only that exact job may finish delivering it without a POST.
+    await this.checkCompleted(deliveringBatch ? recoveringJobId : undefined);
   }
 
   // A later turn may have recovered an earlier turn's order. Remember both
@@ -154,9 +157,9 @@ export class ExecutionReceipt {
     await writeFile(this.completed, jobId, { mode: 0o600 });
   }
 
-  private async checkCompleted() {
+  private async checkCompleted(deliveringJobId?: string) {
     const done = this.completed && await readJob(this.completed);
-    if (done) throw new Error(`Job ${done} already completed. Inspect the node output instead of repeating the request.`);
+    if (done && done !== deliveringJobId) throw new Error(`Job ${done} already completed. Inspect the node output instead of repeating the request.`);
   }
 
   async claim(jobId: string) {

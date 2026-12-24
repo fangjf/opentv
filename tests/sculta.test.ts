@@ -62,7 +62,7 @@ describe('Sculta 3D Subprocess Integration', () => {
     const status = await getScultaStatus();
     assert.equal(typeof status.available, 'boolean');
     assert.equal(typeof status.npxAvailable, 'boolean');
-    assert.ok(['native', 'npx', 'missing'].includes(status.mode));
+    assert.ok(['native', 'npx', 'bundled', 'missing'].includes(status.mode));
     if (status.available) {
       assert.notEqual(status.mode, 'missing');
     } else {

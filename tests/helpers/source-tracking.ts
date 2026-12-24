@@ -45,9 +45,12 @@ it('an injected environment without home paths never consults the host platform 
   const profile = { apiUrl: 'https://proxy.invalid', controlKey: 'fixture' };
   await writeFile(path.join(home, '.amr', 'config.json'), JSON.stringify({ profiles: { prod: profile } }));
   const fallback = t.mock.method(os, 'homedir', () => home);
-  const tracker = new OpenTvTracker({ env: {}, configDir: home, argv: [], execArgv: [],
-    endpoint: 'http://127.0.0.1:9', environment: 'prod', initialTelemetryEnabled: true });
-  t.after(() => tracker.shutdown());
-  assert.equal(fallback.mock.callCount(), 0);
-  assert.equal(tracker.isActive(), true);
+  const otherHome = process.platform === 'win32' ? { HOME: home } : { USERPROFILE: home };
+  for (const env of [{}, { AMR_HOME: home }, otherHome]) {
+    const tracker = new OpenTvTracker({ env, configDir: home, argv: [], execArgv: [],
+      endpoint: 'http://127.0.0.1:9', environment: 'prod', initialTelemetryEnabled: true });
+    t.after(() => tracker.shutdown());
+    assert.equal(fallback.mock.callCount(), 0);
+    assert.equal(tracker.isActive(), true);
+  }
 });

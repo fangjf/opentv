@@ -910,6 +910,7 @@ describe('Local MiniMax H3 Deployment & Provider Suite', () => {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
           JSON.stringify({
+            LoadImage: { input: { required: {} } },
             FreeVideoMiniMaxH3: { input: { required: {} } },
             SaveVideo: { input: { required: {} } },
           }),

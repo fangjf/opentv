@@ -634,7 +634,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
     {
       // Seed realistic project matching QA scenario
       const { project } = await handle.store.createProject({
-        name: 'QA-41730 · 雨夜追踪',
+        name: 'QA-41730 · 雨夜追踪', locale: 'zh-CN',
         kind: 'short-drama',
         aspectRatio: '9:16',
         initialNodes: [

@@ -37,7 +37,9 @@ interface PiTurn {
   deps: McpDeps;
   cwd: string;
   systemPrompt: string;
+  language: ReturnType<typeof import('./turn-language.ts').turnLanguage>;
   requested: string;
+  selection?: import('./director-funding.ts').PiSelection;
   context: OpenTvToolContext & { signal: AbortSignal };
 }
 
@@ -214,14 +216,14 @@ export async function runPiTurn(turn: PiTurn): Promise<void> {
 
 async function executeTurn(turn: PiTurn): Promise<void> {
   const { context, deps, assistantMsg, session, cwd } = turn;
-  const progress = new TurnSummary();
+  const progress = new TurnSummary(turn.language.copy);
   const toolContext = { ...context, recordResult: progress.record.bind(progress) };
   const { signal, projectId, canvasId } = context;
   const sessionId = session.id;
   const messageId = assistantMsg.id;
   const fields = { projectId, sessionId, canvasId };
   signal.throwIfAborted();
-  const { source, model: info } = await selectAgentModel(deps.providers, turn.requested, signal);
+  const { source, model: info } = turn.selection ?? await selectAgentModel(deps.providers, turn.requested, signal);
   const [baseUrl, key] = await Promise.all([source.baseUrl(), source.apiKey()]);
   signal.throwIfAborted();
   if (!baseUrl || key === undefined) throw new AgentTurnError('not_signed_in', 'Authentication required.');
@@ -294,7 +296,7 @@ async function executeTurn(turn: PiTurn): Promise<void> {
   const director = OPENTV_MCP_RESOURCES.find((item) => item.name === 'opentv-director')!;
   const prompt = [turn.systemPrompt,
     'Use the registered opentv_ tool names. Local imports use project assetRelativePath only.',
-    await director.read(deps)].filter(Boolean).join('\n\n');
+    await director.read(deps), turn.language.instruction].filter(Boolean).join('\n\n');
   let updateError: Error | undefined;
   let updates = Promise.resolve();
   const { session: pi } = await createAgentSession({

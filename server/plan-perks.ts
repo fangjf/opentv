@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import type { PlanPerks } from '../shared/tv-membership.ts';
 
 const label = z.string().min(1).max(128);

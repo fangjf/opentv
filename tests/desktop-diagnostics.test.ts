@@ -331,7 +331,9 @@ test('structured output correlates streams and retains bounded phases and HTTP s
   assert.match(read('updater'), /error updater ABCD-EFGH output .*"phase":"full_fallback".*"status":502/);
   assert.match(read('updater'), /"status":503/);
   assert.match(read('sidecar'), /warn sidecar ABCD-EFGH output .*"code":"ETIMEDOUT".*"status":504/);
-  assert.doesNotMatch(read('sidecar') + read('updater'), /private|999|Bearer|Users/);
+  // A timestamp ending in .999Z is valid even though status 999 is not.
+  const output = (read('sidecar') + read('updater')).replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z /gm, '');
+  assert.doesNotMatch(output, /private|999|Bearer|Users/);
 });
 
 test('rotation renames full logs without replacing the previous launch', t => {

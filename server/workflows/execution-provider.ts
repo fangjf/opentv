@@ -1,9 +1,14 @@
+import type { NodeModelBindingInput, NodeModelBindingResult } from '../providers/store.ts';
+import type { FrameReviewer } from '../remake/keyframe-review.ts';
+import type { TakeReviewer } from '../remake/take-observer.ts';
+import type { CanvasDocument, ModelDescriptor, VideoOrder } from '../../shared/types.ts';
+import type { VideoOrderUpdate } from '../providers/media-recovery.ts';
 import { canonicalizeVideoMode } from '../../shared/model-capabilities.ts';
 import { referenceProtocol } from '../../shared/video-references.ts';
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
 import { syncBindingProvider } from '../../shared/sync-lipsync.ts';
 import type { ExpectedVideoSpecs } from '../../shared/workflow-scope.ts';
-import { usesRunway } from '../../shared/runway.ts';
+import { usesRunway, type UpscaleReview } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from './executor.ts';
 import { assertValidMediaInputs, type MediaInputCheckItem } from '../media/validate-media.ts';
 import { NodeValidationError } from '../../shared/node-validation.ts';
@@ -96,6 +101,7 @@ export interface WorkflowVideoInput {
   onTerminalError?: (error: unknown) => void;
   onQueueState?: (state: VideoQueueStateEvent) => Promise<void> | void;
   requiredProviderId?: string;
+  videoBatch?: import('../workflows/video-batch.ts').VideoBatchItem;
   onReceipt?: (receipt: VideoReceipt) => Promise<void>;
   onProgress?: (progress: number, message?: string) => void;
   model?: string;
@@ -157,4 +163,103 @@ export async function validateBindings(gateway: ProviderGatewayLike, nodes: Canv
     }
   }
   return bindings;
+}
+
+export interface GenerationGateway {
+  /** Adapters with asynchronous discovery check again immediately before submission. */
+  checksDispatch?: boolean;
+  isAccountImage?(node: CanvasNode, signal?: AbortSignal, context?: NodeModelValidationContext): Promise<boolean>;
+  withWorkflowAccount?<T>(run: () => Promise<T>): Promise<T>;
+  reviewFrames?: FrameReviewer;
+  reviewVideo?: TakeReviewer;
+  preflightSyncVideo?(node: CanvasNode, context: NodeModelValidationContext, signal?: AbortSignal): Promise<void>;
+  preflightAdaptationMedia?(nodes: CanvasNode[], signal?: AbortSignal): Promise<void>;
+  validateMediaBindings?(
+    nodes: CanvasNode[],
+    signal?: AbortSignal,
+    contexts?: ReadonlyMap<string, NodeModelValidationContext>,
+    workflowPreflight?: boolean,
+  ): Promise<void | ReadonlyMap<string, ModelDescriptor>>;
+  resolveNodeModelBinding?(input: NodeModelBindingInput): Promise<NodeModelBindingResult>;
+
+  recoverVideo?(order: VideoOrder, update: VideoOrderUpdate, signal?: AbortSignal): Promise<Buffer | undefined>;
+  implicitVideoModel?(node: CanvasNode, canvas: CanvasDocument, planned?: ReadonlySet<string>): Promise<ModelDescriptor | undefined>;
+  usesCompatibleVideo?(node: CanvasNode): Promise<boolean>;
+  isOpenDesignVideo?(node: CanvasNode, signal?: AbortSignal): Promise<boolean>;
+  generateVideo(input: WorkflowVideoInput): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
+
+  generateText(input: {
+    beforeDispatch?: () => Promise<void>;
+    model?: string;
+    providerId?: string;
+    conversationKey?: string;
+    prompt: string;
+    systemPrompt?: string;
+    temperature?: number;
+    maxTokens?: number;
+    responseFormatJson?: boolean;
+    signal?: AbortSignal;
+  }): Promise<{
+    text: string;
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
+
+  generateImage(input: {
+    requireImageBatch?: boolean;
+    batchItem?: import('./image-batches.ts').ImageBatchItem;
+    upscaleReview?: UpscaleReview;
+    beforeDispatch?: () => Promise<void>; onDispatchRejected?: () => void;
+    requiredProviderId?: string;
+    model?: string;
+    providerId?: string;
+    prompt: string;
+    negativePrompt?: string;
+    aspectRatio?: AspectRatio;
+    resolution?: string;
+    background?: 'auto' | 'opaque' | 'transparent';
+    outscale?: number;
+    resolvedMask?: NodeModelValidationContext['resolvedMask'];
+    imagePaths?: string[];
+    consistencyImagePaths?: string[];
+    seed?: number;
+    mode?: string;
+    idempotencyKey?: string;
+    onProgress?: (progress: number, message?: string) => void;
+    signal?: AbortSignal;
+  }): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    providerId?: string;
+    costUsd?: number;
+    imageEdited?: boolean;
+    imageSizeOmitted?: boolean;
+  }>;
+
+  generateAudio(input: {
+    beforeDispatch?: () => Promise<void>;
+    requiredProviderId?: string;
+    model?: string;
+    providerId?: string;
+    prompt?: string;
+    text?: string;
+    voiceId?: string;
+    mode?: string;
+    audioTrackKind?: 'voiceover' | 'bgm' | 'sfx';
+    durationSec?: number;
+    idempotencyKey?: string;
+    signal?: AbortSignal;
+  }): Promise<{
+    outputs: GeneratedMediaOutput[];
+    model: string;
+    voiceId?: string;
+    providerId?: string;
+    costUsd?: number;
+  }>;
 }

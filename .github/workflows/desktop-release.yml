@@ -130,7 +130,7 @@ jobs:
               sleep 5
               ((attempt += 1))
             done
-            gh run watch "$run_id" --interval 30 --exit-status
+            gh run watch "$run_id" --interval 30 --exit-status || node scripts/release/retry-unacquired.ts "$run_id" "$GITHUB_REPOSITORY"
           }
           id=$EXISTING_ID
           if [[ -z "$id" ]]; then

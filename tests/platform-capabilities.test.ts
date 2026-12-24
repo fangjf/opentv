@@ -1,6 +1,7 @@
 import { createTestViteModuleLoader } from './helpers/vite-loader.ts';
 import assert from 'node:assert/strict';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
+import { storeFixture } from './fixtures/account-store.ts';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { HostInvokeResult, ModelCatalog, SessionAccount, BillingSummary } from '@opendesignai/contracts';
@@ -169,43 +170,6 @@ test('provider selections survive reordering, missing providers and same-id coll
   const lookalike = { ...duplicate, id: modelKey(byok) };
   assert.equal(agentSelection([lookalike], modelKey(byok), cloud.id).unavailable, true);
 });
-
-async function storeFixture(t: TestContext) {
-  const vite = await createTestViteModuleLoader(t);
-  let session: { dispose(): Promise<void> } | undefined;
-  t.after(async () => {
-    await session?.dispose();
-  });
-  const storage = new Map<string, string>();
-  const timers: Array<() => Promise<void>> = [];
-  const stubs = {
-    document: { addEventListener() {}, removeEventListener() {}, documentElement: { setAttribute() {}, style: {} } },
-    window: {
-      addEventListener() {}, removeEventListener() {}, clearTimeout() {},
-      location: { origin: 'http://localhost' },
-      setTimeout(callback: () => Promise<void>) { timers.push(callback); },
-    },
-    localStorage: { getItem: (k: string) => storage.get(k), setItem: (k: string, v: string) => storage.set(k, v) },
-  };
-  for (const [key, value] of Object.entries(stubs)) {
-    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
-    Object.defineProperty(globalThis, key, { value, configurable: true });
-    t.after(() => {
-      if (previous) Object.defineProperty(globalThis, key, previous);
-      else Reflect.deleteProperty(globalThis, key);
-    });
-  }
-  const store = await vite.ssrLoadModule('/src/store/useAppStore.ts');
-  const { planCheckout } = await vite.ssrLoadModule('/src/store/checkout-refresh.ts');
-  const { localPreferences } = await vite.ssrLoadModule('/src/store/preferences.ts');
-  session = store.initializeStore(localPreferences());
-  const { apiUrl, mountApi } = await vite.ssrLoadModule('/src/api/transport.ts');
-  const { useAgentTextModels } = await vite.ssrLoadModule('/src/store/useAgentTextModels.ts');
-  const { AttributedOutboundLink } = await vite.ssrLoadModule('/src/components/common/AttributedOutboundLink.tsx');
-  const { BillingNotice } = await vite.ssrLoadModule('/src/components/common/BillingNotice.tsx');
-  const { HostedBillingSummary } = await vite.ssrLoadModule('/src/components/common/HostedBillingSummary.tsx');
-  return { vite, store, storage, timers, apiUrl, mountApi, useAgentTextModels, BillingNotice, HostedBillingSummary, AttributedOutboundLink, planCheckout };
-}
 
 test('mounted builds start without standalone model presets', async (t) => {
   const vite = await createTestViteModuleLoader(t, {
@@ -490,6 +454,7 @@ test('web sign-in only opens a fallback once for the login started in this tab',
 
 test('standalone store uses the account, catalog, pricing and settings boundaries', async (t) => {
   const { store, storage, timers, apiUrl, BillingNotice } = await storeFixture(t);
+  const initial = store.useAppStore.getState();
   assert.equal(apiUrl(), standaloneApiPrefix);
   const calls: string[] = [];
   let models = [byok, cloud];
@@ -551,9 +516,10 @@ test('standalone store uses the account, catalog, pricing and settings boundarie
   assert.equal(state().accountStatus.signedIn, false);
 
   useAppStore.setState({ locale: 'en-US' });
+  initial.accountStatus = { ...signedIn, personalWithoutWorkspace: true };
   for (const [code, destination, expected, label] of [
     ['tier_limit_exceeded', 'https://go.open-design.ai/plans', 'https://go.open-design.ai/plans', /plan limit reached/],
-    ['insufficient_balance', 'https://example.org/', 'https://go.open-design.ai/', /Insufficient OpenDesign credits/],
+    ['insufficient_balance', 'https://example.org/', 'https://open-design.ai/cloud/dashboard?billing=recharge', /Insufficient OpenDesign credits/],
   ] as const) {
     state().pushToast('request failed', 'error', { code, rechargeUrl: destination });
     const notice = renderToStaticMarkup(React.createElement(BillingNotice, { billing: state().toasts.at(-1).billing, zh: false }));

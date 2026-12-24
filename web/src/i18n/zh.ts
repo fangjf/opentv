@@ -1,3 +1,5 @@
+import { scriptShots } from './script-shots.ts';
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
@@ -43,7 +45,7 @@ export const zh = {
     starting: '正在连接 OpenDesign…',
     pending: '登录中，请在浏览器中确认授权。',
     cancelled: '已取消登录。',
-    timeout: '登录超时，请重新登录。',
+    timeout: '登录链接已过期。', renew: '重新获取链接',
     network_error: '无法连接登录服务，请检查网络或代理设置。',
     browser_open_error: '无法打开浏览器，请重试并手动打开授权链接。',
     credential_persist_error: '无法保存登录信息，请检查系统钥匙串或文件写入权限。',
@@ -64,6 +66,7 @@ export const zh = {
     restart: '重新开始登录',
   },
   modelAdvice: modelAdviceCopy['zh-CN'],
+  scultaSetup: scultaSetup['zh-CN'],
   invalidScultaOutput: (format: string) => `生成的 ${format} 文件格式无效，未保存。请检查建模工具版本后重试。`,
   emptyScultaOutput: (format: string) => `生成的 ${format} 文件为空，未保存。请检查模型后重试。`,
   videoReferences: {
@@ -104,8 +107,18 @@ export const zh = {
   agentStatus: {
     step: '逐步确认', auto: '自动放行', change: '点击切换确认策略', unread: (count: number) => `${count} 条未读`,
   },
+  scriptShots: scriptShots['zh-CN'],
   desktopControls: { projects: '已打开的项目', model: '模型名称', script: '建模脚本' },
   transcriptionUnavailable: '语音识别不可用。请设置 OPENTV_VOICE_WHISPER_URL 后重启，或使用文字输入。',
+  directorFunding: {
+    switching: '正在切换…',
+    title: '余额不足',
+    hint: '已保留草稿。充值后，点击「继续」发送。',
+    topUp: '充值',
+    key: '用自己的密钥',
+    local: '用本机 Agent',
+    resume: '继续',
+  },
   agentFeedback: {
     dshEmpty: 'DSH 未返回回复，也未完成任何工具调用。请重试。',
     dshPartial: 'DSH 回复不完整。',

@@ -23,6 +23,7 @@ async function workflow(t: TestContext, files: Candidate[], onView?: () => void,
   const server = createServer((req, res) => {
     req.resume();
     const url = new URL(req.url!, 'http://localhost');
+    if (url.pathname === '/object_info') return res.end(JSON.stringify({ FreeVideoGenerate: {}, SaveVideo: {} }));
     if (url.pathname === '/object_info/MiniMaxH3ImageGenerate') return res.end(JSON.stringify({ MiniMaxH3ImageGenerate: {} }));
     if (url.pathname === '/view') {
       onView?.();
@@ -273,7 +274,7 @@ for (const [engine, generate, status] of [
   it(`stops ${engine} history polling on HTTP ${status} without exposing the response`, async t => {
     let polls = 0;
     t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
-      if (url.endsWith('/object_info')) return Response.json({});
+      if (url.endsWith('/object_info')) return Response.json({ FreeVideoGenerate: {}, SaveVideo: {} });
       if (url.endsWith('/prompt')) return Response.json({ prompt_id: 'job' });
       assert.ok(url.endsWith('/history/job'));
       assert.equal(new Headers(init.headers).get('authorization'), 'Bearer synthetic-key');

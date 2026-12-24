@@ -1,6 +1,5 @@
 import type { AppEvent, WorkflowJob } from '../shared/types.ts';
 import { eventBus, type WorkflowOutcome } from './events.ts';
-import { flushCompileCache } from 'node:module';
 import type { ProjectStore } from './projects/store.ts';
 import type { ProjectWatcher } from './projects/watcher.ts';
 import { cleanAbandonedExports } from './workflows/http-jobs.ts';
@@ -57,7 +56,8 @@ export function desktopActivity(event: AppEvent, outcome?: WorkflowOutcome) {
   return { type: 'opentv:activity', id: job.id, status: job.status, progress };
 }
 
-export function announceDesktopReady(url: string, shutdown: () => void, apiToken?: string) {
+export function announceDesktopReady(url: string, shutdown: () => void, apiToken?: string,
+  boot?: ReturnType<typeof import('./startup-log.ts').sidecarStartupLog>) {
   if (!process.send) return;
   if (!process.connected) return shutdown();
   eventBus.onJobProgress = (event, outcome) => {
@@ -70,7 +70,7 @@ export function announceDesktopReady(url: string, shutdown: () => void, apiToken
     }
   };
   process.send({ type: 'opentv:ready', url, apiToken }, error => { if (error) shutdown(); });
-  setImmediate(() => flushCompileCache());
+  boot?.record('ready');
 }
 
 export function announceEmbeddedReady(env: NodeJS.ProcessEnv, origin: string) {

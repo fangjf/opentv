@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -285,6 +285,13 @@ test('cold voice and inventory status never read model contents and explicit ver
   }
 });
 
+async function corruptVerifiedFile(file: string) {
+  await writeFile(file, 'evil');
+  // Same-size writes can share a filesystem tick. Give the corrupt file a distinct mtime.
+  const past = new Date('2000-01-01T00:00:00Z');
+  await utimes(file, past, past);
+}
+
 test('AmphionLive verifies the complete pinned legacy cache and repairs only corrupt files', async t => {
   const { default: pin } = await import('../server/amphion-live-files.json', { with: { type: 'json' } });
   const { AMPHION_LIVE_MODEL_SPEC: spec, hasCachedAmphionLiveWeights } = await import('../server/amphion-live.ts');
@@ -308,7 +315,8 @@ test('AmphionLive verifies the complete pinned legacy cache and repairs only cor
   t.after(() => rm(spec.localPath, { recursive: true, force: true }));
   await writeFile(path.join(spec.localPath, names[0]), 'good');
   assert.equal(await hasCachedAmphionLiveWeights(), false);
-  await writeFile(path.join(spec.localPath, names[1]), 'good');
+  const config = path.join(spec.localPath, names[1]);
+  await writeFile(config, 'good');
   assert.equal(await hasCachedAmphionLiveWeights(), true);
   assert.equal(await verifiedModel(spec), true);
   const calls: string[] = [];
@@ -318,7 +326,7 @@ test('AmphionLive verifies the complete pinned legacy cache and repairs only cor
   });
   await repair();
   assert.deepEqual(calls, []);
-  await writeFile(path.join(spec.localPath, names[1]), 'evil');
+  await corruptVerifiedFile(config);
   assert.equal(await hasCachedAmphionLiveWeights(), false);
   assert.equal(await verifiedModel(spec), false);
   await repair();
@@ -401,7 +409,7 @@ test('legacy files are rehashed, resumed with Range and promoted only on SHA-256
   assert.equal((await status()).downloadPercent, 100);
   await assert.rejects(readFile(marker), { code: 'ENOENT' });
   assert.equal(await readFile(file, 'utf8'), 'good');
-  await writeFile(file, 'evil');
+  await corruptVerifiedFile(file);
   assert.equal((await status()).installed, false);
 });
 

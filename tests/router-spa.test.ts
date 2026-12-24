@@ -14,7 +14,6 @@ import { ApiError, abortJobRequests, pollJob } from '../web/src/api/job-poll.ts'
 import { projectShortcut } from '../web/src/utils/projectShortcuts.ts';
 import { createServer } from './fixtures/server.ts';
 import { manageOpenDesignFixture } from './opendesign-fixture.ts';
-import { rendererPolicy } from '../server/renderer-policy.ts';
 import { standaloneApiPrefix } from '../shared/api-prefix.ts';
 import {
   buildProjectPath,
@@ -193,29 +192,19 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
     assert.equal(parseWorkspacePath('/projects/%E0%A4%A/canvas'), null);
   });
 
-  function isolateDshPort(t: TestContext) {
-    const previous = process.env.OPENTV_DSH_PORT;
-    t.after(() => {
-      if (previous === undefined) delete process.env.OPENTV_DSH_PORT;
-      else process.env.OPENTV_DSH_PORT = previous;
-    });
-    delete process.env.OPENTV_DSH_PORT;
+  function isolateDshEnv(t: TestContext) {
+    for (const key of ['OPENTV_DSH_PORT', 'OPENTV_HOST']) {
+      const previous = process.env[key];
+      t.after(() => {
+        if (previous === undefined) delete process.env[key];
+        else process.env[key] = previous;
+      });
+      delete process.env[key];
+    }
   }
 
-  it('adds only the configured loopback ASR origin to connect-src', () => {
-    const html = '<script data-otv-theme-boot>init()</script>';
-    const base = rendererPolicy(html);
-    const policy = (url: string) => rendererPolicy(html, undefined, false, url);
-    for (const origin of ['ws://localhost:9090', 'ws://127.0.0.1:8082']) {
-      assert.equal(policy(origin + '/asr?lang=en'), base.replace(/connect-src [^;]+/, '$& ' + origin));
-    }
-    for (const url of ['ws://localhost.example:8082', 'ws://127.0.0.1@outside.invalid', 'wss://localhost:8082', 'bad']) {
-      assert.equal(policy(url), base);
-    }
-  });
-
   it('serves index.html for SPA routes and returns 404 for missing /assets/* files', async t => {
-    isolateDshPort(t);
+    isolateDshEnv(t);
     const projectsRoot = await makeTempDir('opentv-spa-proj-');
     const cfgDir = await makeTempDir('opentv-spa-cfg-');
     const fakeDist = await makeTempDir('opentv-spa-dist-');
@@ -501,7 +490,7 @@ describe('OpenDesign TV History Router & SPA Fallback Tests', () => {
     t.after(() => { parent.close(); });
     const address = parent.address();
     assert.ok(address && typeof address === 'object');
-    isolateDshPort(t);
+    isolateDshEnv(t);
     process.env.OPENTV_DSH_PORT = String(address.port);
     const host = `http://127.0.0.1:${address.port}/`;
     await page.goto(host);

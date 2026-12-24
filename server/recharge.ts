@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { isTrustedStripeCheckoutUrl } from '../shared/link-billing.ts';
 import { type PricingCheckoutMode } from '../shared/prism-pricing.ts';
 import { getOpenTvPricingConfig, resetPricingCmsCache } from './pricing-cms.ts';

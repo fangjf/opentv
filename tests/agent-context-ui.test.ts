@@ -140,7 +140,8 @@ test('capture the saved revision before session creation and preserve rejected t
     refreshProjectAssets: async () => {}, pushToast: () => {},
   });
   api.saveCanvas = async () => saved;
-  api.createAgentSession = async (_: string, opts: { canvasId: string }) => {
+  api.createAgentSession = async (_: string, opts: { canvasId: string; locale: string }) => {
+    assert.equal(opts.locale, store.getState().locale);
     assert.equal(opts.canvasId, 'a');
     store.setState({ activeCanvasId: 'b', canvases: { 'p:a': { ...saved, revision: 'r2' } } });
     created.resolve();
@@ -161,7 +162,7 @@ test('capture the saved revision before session creation and preserve rejected t
   assert.equal(await sendAgentMessage('p', undefined, turn), false);
   await created.promise;
   assert.deepEqual(requests, [{
-    ...turn, expectedRevision: 'r1', agentId: 'codex', modelId: 'model', permissionMode: undefined, reasoning: undefined,
+    ...turn, locale: store.getState().locale, expectedRevision: 'r1', agentId: 'codex', modelId: 'model', permissionMode: undefined, reasoning: undefined,
   }]);
   assert.deepEqual(store.getState().rejectedTurns, { '["p","a","s"]': turn });
   assert.deepEqual(store.getState().sessions.p[0].messages, []);
@@ -191,16 +192,16 @@ test('canvas and workflow requests require an explicit target and the captured r
     return Response.json({ canvas: {} });
   });
   await api.saveCanvas('p', { id: 'c', revision: 'r0' }, 'page');
-  await api.runNode('p', 'c', 'shot', { prompt: 'Rain' }, 'r1', 'account-1');
-  await api.runWorkflow('p', 'c', { all: true }, 'r2', 'account-2');
+  await api.runNode('p', 'c', 'shot', { prompt: 'Rain' }, 'r1', 'account-1', undefined, undefined, undefined, 'ko-KR');
+  await api.runWorkflow('p', 'c', { all: true }, 'r2', 'account-2', undefined, undefined, 'ja-JP');
   await api.runWorkflow('p', 'c', { nodeIds: ['shot'] }, 'r3');
   await api.selectNodeTake('p', 'c', 'shot', 0, 'r4');
   assert.deepEqual(polls, [1, 2, 3].map(id => '/api/jobs/job-' + id + '?projectId=p'));
   assert.deepEqual(scopes.slice(1, 4), ['account-1', 'account-2', 'local']);
   assert.deepEqual(calls, [
     { id: 'c', revision: 'r0', clientSaveId: 'page', expectedRevision: 'r0', preserveLipsyncConflicts: true },
-    { prompt: 'Rain', expectedRevision: 'r1' },
-    { all: true, expectedRevision: 'r2' },
+    { prompt: 'Rain', expectedRevision: 'r1', locale: 'ko-KR' },
+    { all: true, expectedRevision: 'r2', locale: 'ja-JP' },
     { nodeIds: ['shot'], expectedRevision: 'r3' },
     { expectedRevision: 'r4' },
   ]);
@@ -309,7 +310,7 @@ test('a polled Agent rejection keeps the exact draft without submitting again', 
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     calls.push(url);
     if (url.endsWith('/messages')) {
-      assert.deepEqual(JSON.parse(String(init.body)), { ...draft, agentId: 'codex', modelId: 'model', expectedRevision: 'r0' });
+      assert.deepEqual(JSON.parse(String(init.body)), { ...draft, locale: store.getState().locale, agentId: 'codex', modelId: 'model', expectedRevision: 'r0' });
       return Response.json({ jobId: job.id, job: { ...job, status: 'queued' } }, { status: 202 });
     }
     return Response.json({
@@ -486,9 +487,9 @@ test('empty selection and save failure never start local generation', async (t) 
   await runNode('shot');
   const specs = Object.assign(Object.create(null), { shot: { durationSec: 5, resolution: '720p' } });
   assert.deepEqual(calls, [
-    ['p', 'a', { nodeIds: ['shot'] }, 'r1', 'account-1', specs],
-    ['p', 'a', { all: true }, 'r1', 'account-1', specs],
-    ['p', 'a', 'shot', undefined, 'r1', 'account-1', specs],
+    ['p', 'a', { nodeIds: ['shot'] }, 'r1', 'account-1', specs, undefined, store.getState().locale],
+    ['p', 'a', { all: true }, 'r1', 'account-1', specs, undefined, store.getState().locale],
+    ['p', 'a', 'shot', undefined, 'r1', 'account-1', specs, undefined, undefined, store.getState().locale],
   ]);
 });
 
@@ -554,7 +555,7 @@ test('Super Agent preserves the saved target, explicit choices and follow-up fie
   store.setState({ activeCanvasId: 'b' });
   assert.equal(await sending, true);
   await enqueueAgentMessage('p', 's', turn);
-  assert.deepEqual(calls, Array(2).fill(['s', { ...turn, expectedRevision: 'r1' }]));
+  assert.deepEqual(calls, Array(2).fill(['s', { ...turn, locale: store.getState().locale, expectedRevision: 'r1' }]));
   assert.equal(store.getState().agentTasks[0].id, 's');
   store.setState({ activeCanvasId: 'a' });
   api.startAgentTurn = async () => { throw new ApiError('stale', 409, { code: 'CANVAS_REVISION_CONFLICT' }); };
@@ -596,7 +597,7 @@ test('an in-flight picker PATCH wins over old choices without rebinding the canv
   await selecting;
   assert.equal(await sending, true);
   assert.deepEqual(sent, [['s', {
-    ...draft, ...next, expectedRevision: 'r0',
+    ...draft, ...next, locale: store.getState().locale, expectedRevision: 'r0',
     explicitSettings: { ...draft.explicitSettings, agentId: 'claude', modelId: 'new' },
   }]]);
 });
@@ -1046,7 +1047,7 @@ test('OPEND-7403: retry queries a timed out video and requires confirmation for 
   const calls: string[] = [];
   api.saveCanvas = async (_: string, doc: unknown) => doc;
   api.recoverVideoOrder = async (_: string, id: string) => { calls.push('check ' + id); return { status: 'pending' }; };
-  api.runNode = async (...args: unknown[]) => { calls.push('submit ' + args.at(-1)); return {}; };
+  api.runNode = async (...args: unknown[]) => { calls.push('submit ' + args[8]); return {}; };
   const { runNode } = store.getState();
   await runNode('shot');
   order.status = 'succeeded';

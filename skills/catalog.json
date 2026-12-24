@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "3d55437986090521",
-  "generatedAt": "2026-12-20T07:27:36.980Z",
+  "catalogVersion": "b8cc563703079144",
+  "generatedAt": "2026-12-23T10:30:45.792Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
     {
@@ -1208,6 +1208,82 @@
       "coverImage": "assets/cover.webp"
     },
     {
+      "id": "spanish-drama-adaptation",
+      "resourceSlug": "spanish-drama-adaptation",
+      "slashCommand": "/spanish-adaptation",
+      "version": "1.0.0",
+      "category": "short-drama",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯文本改编分镜)",
+      "titleZh": "西语 / 拉美短剧本土化改编",
+      "titleEn": "LatAm & Spanish Short-Drama Adaptation",
+      "summaryZh": "把英文或中文短剧剧本改编为地道西班牙语竖屏分镜，统一地区称谓（tú/vos/usted）并按西语音节语速控制口型与字幕节奏。",
+      "summaryEn": "Adapt vertical short-drama scripts into natural LatAm or Peninsular Spanish with consistent register, realistic syllable-rate lip-sync, and clean 9:16 subtitles.",
+      "applicableScenariosZh": [
+        "将英文或中文爆款短剧改编为墨西哥、拉美中性或西班牙本土自然对白",
+        "控制西语更长音节带来的口型同步压力与 9:16 双行字幕安全区"
+      ],
+      "applicableScenariosEn": [
+        "Localize English or Chinese short-drama scripts into natural LatAm or Peninsular Spanish dialogue",
+        "Manage Spanish syllable expansion for accurate lip-sync and readable 9:16 two-line subtitles"
+      ],
+      "requiredInputsZh": [
+        "一段剧本或场景大纲，注明目标地区（拉美中性/墨西哥/阿根廷/西班牙）与人物关系"
+      ],
+      "requiredInputsEn": [
+        "A script or scene premise with target region (Neutral LatAm, Mexico, Rioplatense, Colombia, or Spain) and character relationships"
+      ],
+      "expectedDeliverablesZh": [
+        "地区方言与称谓表、逐句地道西语改编及音节/口型备注、带时间码的 9:16 分镜字幕表，以及一个备选方言版本"
+      ],
+      "expectedDeliverablesEn": [
+        "Dialect and register map, line-by-line Spanish adaptation with syllable/lip-sync cues, timed 9:16 shot & subtitle table, and one alternate regional variant"
+      ],
+      "starterPromptZh": "请把下面这场 15 秒短剧改编为自然地道的墨西哥西语竖屏分镜，锁定位阶称谓并控制口型音节与双行字幕。",
+      "starterPromptEn": "Adapt this 15-second vertical drama into natural Mexican Spanish with locked pronoun register, syllable-aware lip-sync cues, and clean 9:16 subtitles.",
+      "mcpTools": [],
+      "recommendedModels": [
+        "deepseek-ai/deepseek-v4.1-flash",
+        "xiaomi/mimo-v2.6-pro"
+      ],
+      "aspectRatios": [
+        "9:16"
+      ],
+      "tags": [
+        "西语短剧",
+        "拉美本土化",
+        "口型同步",
+        "Spanish",
+        "LatAm",
+        "Localization"
+      ],
+      "author": {
+        "name": "sn41lz",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 5498,
+          "sha256": "bdd401d0baf342dfe965d8eda90491bf314389efb4c047379941a6a6b076d98c",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/bdd401d0baf342dfe965d8eda90491bf314389efb4c047379941a6a6b076d98c"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 40932,
+          "sha256": "0732ac1ca1d008860dff3a9f4a7dd8c0d00d0476e1c9c9838e77cbed84be5743",
+          "mediaType": "image/webp",
+          "objectKey": "objects/0732ac1ca1d008860dff3a9f4a7dd8c0d00d0476e1c9c9838e77cbed84be5743"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
       "id": "anime-keyframe-motion-director",
       "resourceSlug": "anime-keyframe-motion-director",
       "slashCommand": "/anime-motion",
@@ -1648,6 +1724,110 @@
           "sha256": "390691a72294edd1f0f0e9f5a3909abd3d142635f3e2108fb10403aaff6ae753",
           "mediaType": "image/webp",
           "objectKey": "objects/390691a72294edd1f0f0e9f5a3909abd3d142635f3e2108fb10403aaff6ae753"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
+      "id": "vertical-horror-pacing",
+      "resourceSlug": "vertical-horror-pacing",
+      "slashCommand": "/horror-pacing",
+      "version": "1.0.0",
+      "category": "film-directing",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯节奏与声音规划)",
+      "titleZh": "竖屏规则惊悚节奏",
+      "titleEn": "Vertical Rules-Thriller Pacing",
+      "summaryZh": "按用户给出的前提、时长、已有素材和发布平台，安排规则、试探、声音中断和硬切揭晓，并在零生成消耗下交接到现有技能。",
+      "summaryEn": "Turn a premise, runtime, existing footage, and platform into a vertical rules-thriller clock: rule, near-miss, sound dropout, and a hard-cut reveal, at zero generation cost.",
+      "applicableScenariosZh": [
+        "一条明确规则的竖屏惊悚，需要把试探、延误和揭晓拆到不同镜头上",
+        "已有实拍或旧片段，要先决定哪些镜头直接沿用，再考虑生成"
+      ],
+      "applicableScenariosEn": [
+        "Pace a vertical rules-thriller so the test, the delay, and the reveal land on different shots",
+        "Decide which existing clips to keep before spending image or video credits"
+      ],
+      "requiredInputsZh": [
+        "前提：一条明确规则、谁可能打破它、观众最后应发现的那一个事实",
+        "目标时长（秒）、已有画面或音频（或明确写「无」）、发布平台名称"
+      ],
+      "requiredInputsEn": [
+        "Premise with one explicit rule, who can break it, and the single fact the audience should learn",
+        "Target runtime in seconds, existing footage or audio or an explicit none, and the destination platform"
+      ],
+      "expectedDeliverablesZh": [
+        "规则卡、悬念时钟、分镜表、声音表、连续性核对，以及一张 30 秒示例的栏目结构",
+        "只指向现有 OpenTV 技能和工具的制作交接，本技能不执行生成"
+      ],
+      "expectedDeliverablesEn": [
+        "Rule card, suspense clock, shot table, sound table, continuity audit, and one 30-second column sample",
+        "A handoff that names existing OpenTV skills and tools and does not run generation"
+      ],
+      "starterPromptZh": "请按竖屏规则惊悚节奏技能，根据我的前提、时长、已有素材和平台只做分镜与声音规划（不要生成，不要写入画布）：",
+      "starterPromptEn": "Plan a vertical rules-thriller beat, shot, and sound clock from my premise, runtime, existing footage, and platform. Do not generate media or write canvas nodes:",
+      "mcpTools": [
+        "opentv_list_assets",
+        "opentv_inspect_media",
+        "opentv_get_canvas",
+        "opentv_get_node",
+        "opentv_list_models"
+      ],
+      "recommendedModels": [
+        "google/nano-banana-3/text-to-image",
+        "google/nano-banana-3/edit",
+        "minimax/h3-developer/image-to-video",
+        "alibaba/happywan/image-to-video",
+        "elevenlabs/sfx-v3/text-to-sound-effects",
+        "minimax/music-3.0",
+        "google/gemini-2.5-flash-tts"
+      ],
+      "aspectRatios": [
+        "9:16",
+        "16:9"
+      ],
+      "tags": [
+        "规则惊悚",
+        "竖屏",
+        "声音设计",
+        "纯规划"
+      ],
+      "author": {
+        "name": "anujiuee",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 5991,
+          "sha256": "88052767705ce17cb6618dbeedc100b3b8ec4b5aa3cab36808d89df2250f9dd1",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/88052767705ce17cb6618dbeedc100b3b8ec4b5aa3cab36808d89df2250f9dd1"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 58996,
+          "sha256": "5b5631c8f2088d9687af5009ee9235077741a0460d051b83966e7851b2768fee",
+          "mediaType": "image/webp",
+          "objectKey": "objects/5b5631c8f2088d9687af5009ee9235077741a0460d051b83966e7851b2768fee"
+        },
+        {
+          "path": "references/provenance.md",
+          "bytes": 1366,
+          "sha256": "456a8cbd9cbde45c48f80acabb5fe6fa1f4ae698942a1f31cb23a5e4701b7bdb",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/456a8cbd9cbde45c48f80acabb5fe6fa1f4ae698942a1f31cb23a5e4701b7bdb"
+        },
+        {
+          "path": "references/worked-example.md",
+          "bytes": 5966,
+          "sha256": "d49638c68f132ef2f0bf0c51245515fd95eefdb267fa52950438e9e71bca6cc5",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/d49638c68f132ef2f0bf0c51245515fd95eefdb267fa52950438e9e71bca6cc5"
         }
       ],
       "coverImage": "assets/cover.webp"

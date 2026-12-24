@@ -49,12 +49,15 @@ export async function comfySystemStats(response: Response) {
 // FreeVideo 0.7+ serves its own page service and answers neither ComfyUI's /system_stats nor
 // /object_info; it names itself on /freevideo/service instead. Anything else on the port (a
 // ComfyUI, a reverse proxy's fallback page) answers nothing this accepts.
-export async function probeFreeVideoService(baseUrl: string, headers: Record<string, string>) {
+export async function probeFreeVideoService(
+  baseUrl: string, headers: Record<string, string>, signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(5_000);
   try {
     const response = await localImageFetch(`${baseUrl}/freevideo/service`, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(5_000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
     if (!response.ok) {
       await response.body?.cancel();
@@ -65,6 +68,7 @@ export async function probeFreeVideoService(baseUrl: string, headers: Record<str
     return { version: typeof service.version === 'string' ? service.version : undefined };
   } catch {
     // fail-open: a port that cannot answer this route is not FreeVideo's page service; the caller keeps its own verdict.
+    signal?.throwIfAborted();
     return null;
   }
 }

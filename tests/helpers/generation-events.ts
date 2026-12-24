@@ -86,9 +86,64 @@ export async function assertEmptyStitches(endpoint: string, workId: string, trac
     assert.equal((await empty.json() as { reason: string }).reason, 'editor_missing_media');
   }
   await tracker.flush();
-  assertExportPairs(events, 1 + invalid.length, workId);
+  assertExportPairs(events, 4 + invalid.length, workId);
   const failures = events.filter(e => e.event === 'export_finished' &&
     e.properties?.export_kind === 'video_stitch' && e.properties.clip_count === 0 &&
     e.properties.error_category === 'validation');
   assert.equal(failures.length, invalid.length);
+}
+
+export async function assertAssetFailures(t: TestContext, store: import('../../server/projects/store.ts').ProjectStore,
+  events: Events, endpoint: string, tracker: OpenTvTracker) {
+  const original = store.resolveAssetAbsolutePath.bind(store);
+  const resolver = t.mock.method(store, 'resolveAssetAbsolutePath', async (id: string, rel: string) => {
+    if (rel.includes('denied')) throw Object.assign(new Error('private-location'), { code: 'EACCES' });
+    return original(id, rel);
+  });
+  for (const clipPaths of [['assets/denied.mp4'], ['assets/first.mp4', 'assets/denied.mp4'], ['assets/videos']]) {
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clipPaths }),
+    });
+    assert.ok(response.status >= 400);
+  }
+  resolver.mock.restore();
+  await tracker.flush();
+  const ends = events.filter(e => e.event === 'export_finished').map(e => e.properties!);
+  assert.deepEqual(ends.map(p => [p.error_category, p.clip_count]), [
+    ['asset_read', 1], ['asset_read', undefined], ['asset_read', undefined], ['asset_read', 1],
+  ]);
+  assert.ok(ends.every(p => p.outcome === 'failure'));
+  assert.doesNotMatch(JSON.stringify(ends), /private-location|denied|nonexistent-clip/);
+}
+
+export async function assertMissingAdaptClip(handle: Awaited<ReturnType<typeof import('../../server/index.ts').createServer>>,
+  created: Awaited<ReturnType<typeof handle.store.createProject>>, endpoint: string, events: Events) {
+  await handle.store.updateCanvas(created.project.id, created.canvas.id, {
+    nodes: [
+      { id: 'video', type: 'video', position: { x: 0, y: 0 }, data: {
+    label: 'private-label', nodeType: 'video', status: 'completed', outputAssets: [{
+      id: 'clip', name: 'private-video.mp4', kind: 'video', relativePath: 'assets/videos/private-video.mp4',
+      createdAt: created.project.createdAt,
+    }],
+      } },
+      { id: 'adapt-script', type: 'script', position: { x: 0, y: 100 }, data: {
+    label: 'script', nodeType: 'script', status: 'completed', scriptShots: [{
+      id: 'shot', index: 1, title: 'private-title', scene: '', visualPrompt: '', dialogue: '',
+      durationSec: 2, videoNodeId: 'video',
+    }],
+      } },
+      { id: 'adapt-editor', type: 'editor', position: { x: 100, y: 0 }, data: {
+    label: 'editor', nodeType: 'editor', status: 'idle',
+      } },
+    ],
+    edges: [{ id: 'edge', source: 'video', target: 'adapt-editor' }],
+  });
+  const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nodeId: 'adapt-editor' }) });
+  assert.equal(response.status, 400);
+  await handle.tracker.flush();
+  const end = events.filter(e => e.event === 'export_finished').at(-1)!.properties!;
+  assert.equal(end.error_category, 'asset_read');
+  assert.equal(end.clip_count, undefined);
+  assert.doesNotMatch(JSON.stringify(end), /private|assets\/videos/);
 }

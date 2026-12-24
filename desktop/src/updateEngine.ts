@@ -1,3 +1,4 @@
+import { checkFailure } from './checkFailure.ts';
 import { downloadFailure, type DownloadMode } from './downloadDiagnostics.ts';
 import { BRAND } from '../../shared/brand.ts';
 import templates from './install-messages.json' with { type: 'json' };
@@ -249,7 +250,8 @@ export function createUpdateEngine({
     } catch (error) {
       if (updater && !downloaded) updater.autoInstallOnAppQuit = false;
       if (!downloaded || manual()) status?.({ failure: updateErrorCategory(error) });
-      report?.({ type: 'check_finished', ...check, ...failure(error) });
+      const failed = failure(error);
+      report?.({ type: 'check_finished', ...check, ...failed, check_failure: checkFailure(error, failed.error_category, !updater) });
       if (promptTarget) return enforce(promptTarget, blocked);
       return 'failed';
     }
@@ -257,7 +259,7 @@ export function createUpdateEngine({
     const checked = { type: 'check_finished', ...check, target: version } as const;
     if (!result || (result.isUpdateAvailable && !version)) {
       status?.({ failure: 'other' });
-      report?.({ ...checked, ...failure() });
+      report?.({ ...checked, ...failure(), check_failure: result ? 'manifest_invalid' : 'empty_result' });
     } else {
       report?.({ ...checked, outcome: result.isUpdateAvailable ? 'available' : 'current' });
     }

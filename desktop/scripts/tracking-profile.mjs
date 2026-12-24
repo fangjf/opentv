@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { resolveIsolatedDesktopHome, resolveOpenTvConfigPath } from '../../server/config-path.ts';
+import { closeBeforeCleanup, updateTempDir } from './update-fixtures.mjs';
 
 export function testTrackingProfile(desktopFixture) {
   test('desktop tracking IPC uses the selected profile identity and consent on the prod API', async t => {
-    const home = await mkdtemp(join(tmpdir(), 'opentv profile '));
-    t.after(() => rm(home, { recursive: true, force: true }));
+    const stopped = [];
+    t.after(() => assert.deepEqual(stopped.sort(), ['stable', 'test']));
+    const home = await updateTempDir(t, 'opentv profile ');
     // The desktop fixture's module mocks do not reach the server tracker.
     // Bind its API at build time too, even when the preview job selects Test API.
     const outfile = join(home, 'tracking.mjs');
@@ -44,7 +45,10 @@ export function testTrackingProfile(desktopFixture) {
             const tracker = new OpenTvTrackingClient({
               configFilePath, env: {}, forceAllowInTests: true, environment: 'test', endpoint: 'http://127.0.0.1:1',
             });
-            t.after(() => tracker.shutdown());
+            closeBeforeCleanup(t, async () => {
+              await tracker.shutdown();
+              stopped.push(channel);
+            });
             return tracker;
           },
         },

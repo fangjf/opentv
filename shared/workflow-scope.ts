@@ -14,3 +14,11 @@ export function parseWorkflowScope(raw: { nodeIds?: unknown; all?: unknown }): W
   }
   throw new Error('Specify non-empty, unique nodeIds or all: true, never both.');
 }
+
+export interface NodeFailure {
+  nodeId: string;
+  reason: 'network' | 'policy' | 'balance' | 'input' | 'order' | 'skipped' | 'other';
+  jobId?: string;
+  batchWarning?: number;
+  taskId?: string;
+}

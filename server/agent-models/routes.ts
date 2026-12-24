@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import { Hono } from 'hono';
-import { z } from 'zod';
+import * as z from 'zod';
 import { loopbackPort } from '../request-guard.ts';
 import { SwitchError } from './error.ts';
 import type { createAgentService } from './service.ts';

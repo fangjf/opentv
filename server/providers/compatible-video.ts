@@ -423,7 +423,7 @@ export async function recoverCompatibleVideo(
       !model || provider.id !== take.providerId || compatibleVideoProtocol(provider.id, provider.baseUrl, model,
         referenceProtocol(compatible.protocol)
           ? provider.customModels?.find(m => m.id === model && m.compatible?.source === 'manual')?.compatible?.declared?.protocol
-          : compatible.protocol) !== compatible.protocol ||
+          : compatible.protocol === 'imagineart-video' ? undefined : compatible.protocol) !== compatible.protocol ||
       videoChannelHash(provider.id, compatible.protocol, provider.baseUrl, provider.apiKey) !== order.accountHash ||
       typeof taskId !== 'string' || !taskId.trim() || taskId === '.' || taskId === '..') {
     throw new VideoRecoveryAccessError(403);

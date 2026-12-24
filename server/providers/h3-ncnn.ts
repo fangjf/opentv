@@ -1,8 +1,8 @@
-import { readH3Output } from './h3-cli.ts';
+import { h3ReferenceImages, readH3Output, writeH3Input } from './h3-cli.ts';
 import { localFailure } from './local-diagnostics.ts';
-import { runCommand as execFileAsync, spawnManaged as spawn, stopChild } from '../child-processes.ts';
+import { runCommand as execFileAsync, spawnManaged as spawn, stopAndCloseChild } from '../child-processes.ts';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -73,7 +73,10 @@ export function resolveH3NcnnConfig(baseUrl?: string, notes?: string): H3NcnnCon
     path.join(os.homedir(), 'h3-ncnn-vulkan', exeName),
   ].filter((v): v is string => Boolean(v));
 
-  const bin = binCandidates.find((p) => existsSync(p)) || notesMap.h3ncnnbin || exeName;
+  // Generation changes cwd to the binary directory after the connection check.
+  // Resolve paths before that switch, but keep bare commands on PATH.
+  const selected = binCandidates.find((p) => existsSync(p)) || notesMap.h3ncnnbin || exeName;
+  const bin = path.basename(selected) === selected ? selected : path.resolve(selected);
 
   let modelDir = notesMap.h3ncnnmodeldir || '';
   if (!modelDir && baseUrl?.toLowerCase().startsWith('h3ncnn://')) {
@@ -100,18 +103,19 @@ export function resolveH3NcnnConfig(baseUrl?: string, notes?: string): H3NcnnCon
   const loras = (notesMap.h3ncnnlora || '')
     .split(',')
     .map((s) => s.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map(file => path.resolve(file));
 
   return {
     bin,
-    modelDir,
+    modelDir: path.resolve(modelDir),
     loras,
     roughMode,
     steps,
     ramBudgetMib: parseIntOpt(notesMap.h3ncnnrambudget),
     vramBudgetMib: parseIntOpt(notesMap.h3ncnnvrambudget),
     gpu: parseIntOpt(notesMap.h3ncnngpu),
-    weightTmpDir: notesMap.h3ncnnweighttmpdir || undefined,
+    weightTmpDir: notesMap.h3ncnnweighttmpdir ? path.resolve(notesMap.h3ncnnweighttmpdir) : undefined,
   };
 }
 
@@ -281,6 +285,7 @@ export interface H3NcnnGenerateInput {
 export async function generateViaH3NcnnCli(
   opts: H3NcnnGenerateInput,
 ): Promise<{ outputs: Array<{ buffer: Buffer; mimeType: string }>; predictionId: string }> {
+  opts.signal?.throwIfAborted();
   const cfg = resolveH3NcnnConfig(opts.baseUrl, opts.notes);
   if (!hasH3NcnnWeights(cfg.modelDir)) {
     throw localFailure(Object.assign(new Error(
@@ -291,7 +296,9 @@ export async function generateViaH3NcnnCli(
   const { width, height } = computeH3NcnnDimensions(opts.aspectRatio, opts.resolution);
   const frames = Math.min(362, Math.max(24, Math.round((opts.duration ?? 5) * 24)));
   // Check weights before committing a guarded attempt, but fence all input I/O and process work.
+  opts.signal?.throwIfAborted();
   await opts.beforeDispatch?.();
+  opts.signal?.throwIfAborted();
   const binDir = path.dirname(cfg.bin);
   const cwd = binDir && binDir !== '.' && existsSync(binDir) ? binDir : undefined;
 
@@ -305,6 +312,7 @@ export async function generateViaH3NcnnCli(
       : 't2va';
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opentv-h3ncnn-'));
+  let stopping: Promise<void> | undefined;
   try {
     const outPath = path.join(tmpDir, 'output.webm');
     let firstImagePath: string | undefined;
@@ -314,21 +322,17 @@ export async function generateViaH3NcnnCli(
     if (workflow === 'fl2va') {
       if (opts.image) {
         const first = await opts.resolveMedia(opts.image, 'first.png', opts.signal);
-        firstImagePath = path.join(tmpDir, first.filename);
-        await writeFile(firstImagePath, first.buffer);
+        firstImagePath = await writeH3Input(tmpDir, 'first', first);
       }
       if (opts.lastImage) {
         const last = await opts.resolveMedia(opts.lastImage, 'last.png', opts.signal);
-        lastImagePath = path.join(tmpDir, last.filename);
-        await writeFile(lastImagePath, last.buffer);
+        lastImagePath = await writeH3Input(tmpDir, 'last', last);
       }
     } else if (workflow === 'ref2va') {
-      const refs = [...(opts.image ? [opts.image] : []), ...(opts.referenceImages ?? [])];
+      const refs = h3ReferenceImages(opts.image, opts.referenceImages);
       for (let i = 0; i < refs.length; i++) {
         const ref = await opts.resolveMedia(refs[i], `ref-${i}.png`, opts.signal);
-        const refPath = path.join(tmpDir, ref.filename);
-        await writeFile(refPath, ref.buffer);
-        referenceImagePaths.push(refPath);
+        referenceImagePaths.push(await writeH3Input(tmpDir, `ref-${i}`, ref));
       }
     }
 
@@ -358,6 +362,7 @@ export async function generateViaH3NcnnCli(
 
     await opts.onProgress?.(`Running h3-ncnn-vulkan (${workflow}, ${width}x${height}, ${frames} frames)...`);
 
+    opts.signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const child = spawn(cfg.bin, args, {
         cwd,
@@ -368,16 +373,11 @@ export async function generateViaH3NcnnCli(
       let outputTail = '';
 
       const onAbort = () => {
-        void stopChild(child);
+        stopping = stopAndCloseChild(child);
         reject(new Error('h3-ncnn-vulkan generation cancelled'));
       };
-      if (opts.signal) {
-        if (opts.signal.aborted) {
-          onAbort();
-          return;
-        }
-        opts.signal.addEventListener('abort', onAbort, { once: true });
-      }
+      if (opts.signal?.aborted) onAbort();
+      else opts.signal?.addEventListener('abort', onAbort, { once: true });
 
       const handleChunk = (chunk: Buffer) => {
         const text = chunk.toString('utf8');
@@ -409,6 +409,7 @@ export async function generateViaH3NcnnCli(
       predictionId: `h3ncnn-${Date.now().toString(36)}`,
     };
   } finally {
+    await stopping;
     await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }

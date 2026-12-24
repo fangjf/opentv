@@ -1,7 +1,7 @@
 import { BRAND } from '../../shared/brand.ts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import * as z from 'zod';
 import { AdaptService } from '../remake/adapt.ts';
 import { RemakeService } from '../remake/service.ts';
 import type { ProjectStore } from '../projects/store.ts';
@@ -160,7 +160,7 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
           return { draft, duplicatedFromRunId: String(args.duplicateFromRunId) };
         }
         const draft = await adapt.draftScript({
-          analysisId,
+          analysisId, locale: deps.locale,
           ...(args.suggestionId ? { suggestionId: String(args.suggestionId) } : {}),
           ...(args.useCustomOnly ? { useCustomOnly: true } : {}),
           ...(args.customDirection ? { customDirection: String(args.customDirection) } : {}),
@@ -191,7 +191,7 @@ export function createAdaptMcpTools(helpers: CreateAdaptMcpToolsDeps): McpToolDe
         assertUnscopedForAdaptationMutation(deps, 'Building a new adaptation project');
         const adapt = resolveMcpAdaptService(deps);
         const workflow = await adapt.buildWorkflow({
-          analysisId: String(args.analysisId),
+          locale: deps.locale, analysisId: String(args.analysisId),
           ...(args.runId ? { runId: String(args.runId) } : {}),
           ...(args.imageModel ? { imageModel: String(args.imageModel) } : {}),
           ...(args.videoModel ? { videoModel: String(args.videoModel) } : {}),

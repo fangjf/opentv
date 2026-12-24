@@ -39,7 +39,7 @@ export function requiresUpdate(current: string, offered: string, floor: unknown)
 export function requirePublisher(value: unknown) {
   const names = Array.isArray(value) ? value : [value];
   if (!names.length || !names.every(name => typeof name === 'string' && name.trim() && !/[*?]/.test(name))) {
-    throw new Error('Missing update signing publisher');
+    throw Object.assign(new Error('Missing update signing publisher'), { code: 'ERR_UPDATER_INVALID_PUBLISHER' });
   }
   return names as string[];
 }

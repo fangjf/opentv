@@ -1,0 +1,50 @@
+{
+  "en-US": {
+    "canvas": "Canvas",
+    "director": "AI Director",
+    "copy": "Copy",
+    "project": "Untitled Project",
+    "imported": "Imported Project",
+    "template": "Template Canvas",
+    "session": "New Session",
+    "nodes": {"text": "Text Node", "script": "Script Shots", "image": "Image Node", "video": "Video Node", "audio": "Audio & TTS", "editor": "Video Editor", "stage3d": "3D Director Stage"},
+    "stage": {"wide": "Wide", "shoulder": "Over the shoulder", "low": "Low angle", "high": "High angle", "lead": "Lead A", "actor": "Actor B"},
+    "adapt": {"lead": "Lead", "location": "Scene", "main": "Main Set", "cast": "Character Design", "screenplay": "Adapted Script", "title": "Adaptation", "canvas": "Adaptation Workflow", "plan": "Analysis and Adaptation Plan", "character": "Character Portrait", "scene": "Scene Design", "frame": "First Frame", "shot": "Shot {}", "script": "Adapted Script ({} shots)", "cut": "Final Cut"}
+  },
+  "zh-CN": {
+    "canvas": "画布",
+    "director": "AI 导演台",
+    "copy": "副本",
+    "project": "未命名创作项目",
+    "imported": "导入的项目",
+    "template": "模板画布",
+    "session": "新导演对话",
+    "nodes": {"text": "文本节点", "script": "剧本节点", "image": "图片节点", "video": "视频节点", "audio": "音频节点", "editor": "剪辑器", "stage3d": "3D 虚拟片场"},
+    "stage": {"wide": "全景", "shoulder": "过肩", "low": "低仰拍", "high": "俯拍", "lead": "主角 A", "actor": "角色 B"},
+    "adapt": {"lead": "主角", "location": "核心场景", "main": "主舞台场景", "cast": "角色设定", "screenplay": "改编剧本", "title": "改编", "canvas": "改编工作流画布", "plan": "原片拆解与改编策划", "character": "角色定妆", "scene": "场景设定", "frame": "首帧", "shot": "第 {} 镜", "script": "改编分镜剧本（{} 镜）", "cut": "改编成片"}
+  },
+  "ja-JP": {
+    "canvas": "キャンバス",
+    "director": "AI監督",
+    "copy": "コピー",
+    "project": "無題のプロジェクト",
+    "imported": "インポートしたプロジェクト",
+    "template": "テンプレートキャンバス",
+    "session": "新しいセッション",
+    "nodes": {"text": "テキストノード", "script": "絵コンテ", "image": "画像ノード", "video": "動画ノード", "audio": "音声ノード", "editor": "動画エディター", "stage3d": "3D撮影スタジオ"},
+    "stage": {"wide": "ワイド", "shoulder": "肩越し", "low": "ローアングル", "high": "ハイアングル", "lead": "主役 A", "actor": "人物 B"},
+    "adapt": {"lead": "主役", "location": "シーン", "main": "メインセット", "cast": "人物設定", "screenplay": "翻案脚本", "title": "翻案", "canvas": "翻案ワークフロー", "plan": "原作分析と翻案プラン", "character": "人物設定", "scene": "シーン設定", "frame": "開始フレーム", "shot": "カット {}", "script": "翻案絵コンテ（{}カット）", "cut": "完成版"}
+  },
+  "ko-KR": {
+    "canvas": "캔버스",
+    "director": "AI 감독",
+    "copy": "복사본",
+    "project": "제목 없는 프로젝트",
+    "imported": "가져온 프로젝트",
+    "template": "템플릿 캔버스",
+    "session": "새 세션",
+    "nodes": {"text": "텍스트 노드", "script": "스토리보드", "image": "이미지 노드", "video": "동영상 노드", "audio": "오디오 노드", "editor": "동영상 편집기", "stage3d": "3D 촬영장"},
+    "stage": {"wide": "와이드", "shoulder": "오버 숄더", "low": "로우 앵글", "high": "하이 앵글", "lead": "주인공 A", "actor": "인물 B"},
+    "adapt": {"lead": "주인공", "location": "장면", "main": "주요 무대", "cast": "캐릭터 설정", "screenplay": "각색 대본", "title": "각색", "canvas": "각색 워크플로", "plan": "원작 분석 및 각색 기획", "character": "캐릭터 설정", "scene": "장면 설정", "frame": "첫 프레임", "shot": "샷 {}", "script": "각색 스토리보드 ({}개 샷)", "cut": "최종 영상"}
+  }
+}

@@ -1,3 +1,6 @@
+import { scriptShots } from './script-shots.ts';
+import { mediaRetryCopy } from './media-retry.ts';
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { transcriptionEn, transcriptionZh, transcriptionJa, transcriptionKo } from './file-transcription.ts';
 import { jaStageActors, koStageActors } from './stage3d.ts';
@@ -14,8 +17,8 @@ import {
 import type { Locale } from './locale.ts';
 export type { Locale } from './locale.ts';
 
-const en = { skillCatalog: { overwrite: 'Overwrite and update', warning: 'OpenTV will back up the current folder first. Updating replaces all files in the active folder and discards your local edits.', keep: 'Keep local version', backup: 'Backup saved to', local: 'Chat uses your installed copy, including local edits. The files below preview the catalog version.', community: 'Community', install: 'Install', offline: 'Included with OpenTV. You can review and install this skill offline.', preserved: 'An update is available. Your local changes have been preserved.', available: 'Update available' }, ...enBase, fileTranscription: transcriptionEn, canvasDraft: enCanvasDraft, seedanceBanner: enSeedanceBanner };
-const zh = { skillCatalog: { overwrite: '覆盖并更新', warning: 'OpenTV 会先备份当前目录，再替换其中的全部文件。更新后，使用中的版本将丢失本地修改。', keep: '保留本机版本', backup: '备份已保存至', local: '对话使用本机安装的版本，包含你的修改。下方预览的是目录中的版本。', community: '社区投稿', install: '安装', offline: '内容随 OpenTV 提供，离线也可查看和安装。', preserved: '有新版本，已保留你的本地修改。', available: '有新版本' }, ...zhBase, fileTranscription: transcriptionZh, canvasDraft: zhCanvasDraft, seedanceBanner: zhSeedanceBanner };
+const en = { mediaRetry: mediaRetryCopy['en-US'], fileSeparator: ', ', skillCatalog: { overwrite: 'Overwrite and update', warning: 'OpenTV will back up the current folder first. Updating replaces all files in the active folder and discards your local edits.', keep: 'Keep local version', backup: 'Backup saved to', local: 'Chat uses your installed copy, including local edits. The files below preview the catalog version.', community: 'Community', install: 'Install', offline: 'Included with OpenTV. You can review and install this skill offline.', preserved: 'An update is available. Your local changes have been preserved.', available: 'Update available' }, ...enBase, fileTranscription: transcriptionEn, canvasDraft: enCanvasDraft, seedanceBanner: enSeedanceBanner };
+const zh = { mediaRetry: mediaRetryCopy['zh-CN'], fileSeparator: '、', skillCatalog: { overwrite: '覆盖并更新', warning: 'OpenTV 会先备份当前目录，再替换其中的全部文件。更新后，使用中的版本将丢失本地修改。', keep: '保留本机版本', backup: '备份已保存至', local: '对话使用本机安装的版本，包含你的修改。下方预览的是目录中的版本。', community: '社区投稿', install: '安装', offline: '内容随 OpenTV 提供，离线也可查看和安装。', preserved: '有新版本，已保留你的本地修改。', available: '有新版本' }, ...zhBase, fileTranscription: transcriptionZh, canvasDraft: zhCanvasDraft, seedanceBanner: zhSeedanceBanner };
 export type TranslationDict = typeof zh;
 
 const jaNavigation = {
@@ -36,7 +39,18 @@ const koNavigation = {
 } satisfies Partial<Record<keyof typeof en.app, string>>;
 
 export const navigationOverrides = { 'ja-JP': jaNavigation, 'ko-KR': koNavigation };
-const ja = { ...en, skillCatalog: { overwrite: '上書きして更新', warning: '現在のフォルダをバックアップしてから、すべてのファイルを置き換えます。使用中のローカル変更は失われます。', keep: 'ローカル版を保持', backup: 'バックアップの保存先', local: 'チャットでは編集内容を含むローカル版を使用します。以下はカタログ版です。', community: 'コミュニティ投稿', install: 'インストール', offline: 'OpenTV に同梱されています。オフラインでも確認・インストールできます。', preserved: '新しいバージョンがあります。ローカルの変更は保持されています。', available: '更新があります' }, fileTranscription: transcriptionJa,
+const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
+  directorFunding: {
+    switching: '切り替え中…',
+    title: '残高不足',
+    hint: '下書きを保持しました。チャージ後に「続ける」を押して送信してください。',
+    topUp: 'チャージ',
+    key: '自分の API キーを使う',
+    local: 'ローカルエージェントを使う',
+    resume: '続ける',
+  },
+  skillCatalog: { overwrite: '上書きして更新', warning: '現在のフォルダをバックアップしてから、すべてのファイルを置き換えます。使用中のローカル変更は失われます。', keep: 'ローカル版を保持', backup: 'バックアップの保存先', local: 'チャットでは編集内容を含むローカル版を使用します。以下はカタログ版です。', community: 'コミュニティ投稿', install: 'インストール', offline: 'OpenTV に同梱されています。オフラインでも確認・インストールできます。', preserved: '新しいバージョンがあります。ローカルの変更は保持されています。', available: '更新があります' }, fileTranscription: transcriptionJa,
+  login: { ...en.login, timeout: 'ログインリンクの有効期限が切れました。', renew: 'リンクを再取得', dismiss: '閉じる' },
   videoUpscale: {
     checkOutput: '高画質化した動画を保存しました。サイズまたは長さが想定と異なるため、仕上がりを確認してください。',
     url: '元の動画の HTTPS URL', source: '元の動画 1 本（元の音声を含む）',
@@ -78,9 +92,11 @@ const ja = { ...en, skillCatalog: { overwrite: '上書きして更新', warning:
     invalid: '透明部分のある 4 MiB 未満、1600 万画素以下の PNG を選択してください。',
     summary: (refs: number, masks: number) => `先頭画像 1 · 参照 ${refs} · マスク ${masks} · プロンプト 1`,
   },
+  scultaSetup: scultaSetup['ja-JP'],
   invalidScultaOutput: (format: string) => `生成された ${format} ファイルの形式が無効なため保存されませんでした。モデリングツールのバージョンを確認して再試行してください。`,
   emptyScultaOutput: (format: string) => `生成された ${format} ファイルが空のため保存されませんでした。モデルを確認して再試行してください。`,
   plugins: { ...en.plugins, repair: '修復', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
+  scriptShots: scriptShots['ja-JP'],
   desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
   openskydive: openskydiveJa,
   voiceCompanion: voiceCompanionJa,
@@ -97,7 +113,18 @@ const ja = { ...en, skillCatalog: { overwrite: '上書きして更新', warning:
   nativeAudioSilent: 'このモデルでは無音の動画のみ生成されます',
   ...jaNavigation,
 } };
-const ko = { ...en, skillCatalog: { overwrite: '덮어쓰고 업데이트', warning: '현재 폴더를 먼저 백업한 후 모든 파일을 교체합니다. 사용 중인 버전의 로컬 변경 사항은 사라집니다.', keep: '로컬 버전 유지', backup: '백업 저장 위치', local: '채팅에는 수정한 로컬 버전이 사용됩니다. 아래는 카탈로그 버전입니다.', community: '커뮤니티 기여', install: '설치', offline: 'OpenTV에 포함되어 오프라인에서도 확인하고 설치할 수 있습니다.', preserved: '새 버전이 있습니다. 로컬 변경 사항을 유지했습니다.', available: '업데이트 가능' }, fileTranscription: transcriptionKo,
+const ko = { ...en, mediaRetry: mediaRetryCopy['ko-KR'],
+  directorFunding: {
+    switching: '전환 중…',
+    title: '잔액 부족',
+    hint: '초안을 보관했습니다. 충전 후 계속을 눌러 전송하세요.',
+    topUp: '충전',
+    key: '내 API 키 사용',
+    local: '로컬 에이전트 사용',
+    resume: '계속',
+  },
+  skillCatalog: { overwrite: '덮어쓰고 업데이트', warning: '현재 폴더를 먼저 백업한 후 모든 파일을 교체합니다. 사용 중인 버전의 로컬 변경 사항은 사라집니다.', keep: '로컬 버전 유지', backup: '백업 저장 위치', local: '채팅에는 수정한 로컬 버전이 사용됩니다. 아래는 카탈로그 버전입니다.', community: '커뮤니티 기여', install: '설치', offline: 'OpenTV에 포함되어 오프라인에서도 확인하고 설치할 수 있습니다.', preserved: '새 버전이 있습니다. 로컬 변경 사항을 유지했습니다.', available: '업데이트 가능' }, fileTranscription: transcriptionKo,
+  login: { ...en.login, timeout: '로그인 링크가 만료되었습니다.', renew: '새 링크 받기', dismiss: '닫기' },
   videoUpscale: {
     checkOutput: '업스케일링한 동영상을 저장했습니다. 크기 또는 길이가 예상과 다르므로 결과를 확인하세요.',
     url: '원본 동영상 HTTPS 링크', source: '원본 동영상 1개(원음 포함)',
@@ -139,9 +166,11 @@ const ko = { ...en, skillCatalog: { overwrite: '덮어쓰고 업데이트', warn
     invalid: '투명 영역이 있는 4 MiB 미만, 1600만 화소 이하의 PNG를 선택하세요.',
     summary: (refs: number, masks: number) => `원본 1 · 참조 ${refs} · 마스크 ${masks} · 프롬프트 1`,
   },
+  scultaSetup: scultaSetup['ko-KR'],
   invalidScultaOutput: (format: string) => `생성된 ${format} 파일 형식이 잘못되어 저장되지 않았습니다. 모델링 도구 버전을 확인하고 다시 시도하세요.`,
   emptyScultaOutput: (format: string) => `생성된 ${format} 파일이 비어 있어 저장되지 않았습니다. 모델을 확인하고 다시 시도하세요.`,
   plugins: { ...en.plugins, repair: '복구', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
+  scriptShots: scriptShots['ko-KR'],
   desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
   openskydive: openskydiveKo,
   voiceCompanion: voiceCompanionKo,

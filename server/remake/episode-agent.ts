@@ -1,7 +1,7 @@
 import { runCommand as run } from '../child-processes.ts';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { z } from 'zod';
+import * as z from 'zod';
 import { MAX_EPISODE_SEC } from '../../shared/adapt-timing.ts';
 import { encodeReference, READER } from './episode-video.ts';
 import type { OpenDesignChatMessage } from '../providers/opendesign.ts';

@@ -2,6 +2,7 @@ import { videoUpscaleProtocol } from '../../../../shared/video-upscale.ts';
 import { syncDestination } from '../../../../shared/sync-lipsync.ts';
 import { autoModelMessage, videoSwitchMessages } from '../../i18n/generation-modes.ts';
 import { reconcileDockSelection } from './dockSpecChoices.ts';
+import { manualScript } from './nodes/scriptShotEdit.ts';
 import { atlasUpscaler } from '../../../../shared/atlas-upscaler.ts';
 import {
   isModelAvailable,
@@ -505,5 +506,21 @@ export function resolveNodeModeSwitchPatch({
     return patch;
   }
 
+  if (nodeType === 'script' && modeId === 'manual' && nodeData.scriptShots?.length) {
+    return manualScript(nodeData.scriptShots);
+  }
   return { mode: modeId };
+}
+
+export function showTakeSelector(takeCount: number, hasScriptShots: boolean, mode?: string) {
+  // Script takes restore text only, leaving manually edited shots unchanged.
+  return takeCount > 1 && !(hasScriptShots && mode === 'manual');
+}
+
+export function textModeOptions(copy: { chat: string; director: string; manual: string }, hasScriptShots: boolean) {
+  const options = [
+    { id: 'chat' as const, label: copy.chat },
+    { id: 'director' as const, label: copy.director },
+  ];
+  return hasScriptShots ? [...options, { id: 'manual' as const, label: copy.manual }] : options;
 }

@@ -378,14 +378,20 @@ for (const kind of ['image', 'audio'] as const) {
   });
 }
 
-test('a completed unchanged video upscale is reused in an all-node run without another confirmation', async t => {
+for (const priorCheck of [false, true]) test('a completed unchanged video upscale is reused with prior order check ' + priorCheck, async t => {
   const f = await fixture(t, false);
   const id = 'completed';
   f.responses.push(Response.json({ id }), Response.json({ id, status: 'SUCCEEDED', output: [output] }),
     new Response(clip('1280x720')));
-  await f.run(await f.checked());
+  const approval = await f.checked();
+  if (priorCheck) await f.store.updateNode(f.project.id, f.current.id, f.node.id, { data: {
+    status: 'error', lastJobId: 'check', videoOrderCheck: { orderId: 'old', jobId: 'check' },
+  } });
+  await f.run(approval);
+  f.calls.length = 0;
   const { node: other } = await f.store.addNode(f.project.id, f.current.id, { type: 'text', data: { prompt: 'Write a caption' } });
   const current = await f.store.getCanvas(f.project.id, f.current.id);
+  assert.equal(current.nodes[0].data.videoOrderCheck, undefined);
   const review = await reviewRun(f.store, f.project.id, f.current.id, { all: true }, current.revision!, f.models, () => true, f.service);
   assert.equal(review.rows[0].state, 'reuse');
   assert.equal(review.rows[0].videoUpscale, undefined);
@@ -393,4 +399,8 @@ test('a completed unchanged video upscale is reused in an all-node run without a
   const confirmed = confirmRun(review, { signature: review.signature, selections: {} }, current, f.models, f.project);
   assert.deepEqual(confirmed.nodeIds, [other.id]);
   assert.equal(confirmed.upscales.size, 0);
+  const executor = new WorkflowExecutor(f.store, createWorkflowProviderAdapter(f.service));
+  const { job } = await executor.runWorkflow(f.project.id, current.id, { nodeIds: confirmed.nodeIds, upscales: confirmed.upscales });
+  assert.equal(job.status, 'completed');
+  assert.deepEqual(f.calls, []);
 });

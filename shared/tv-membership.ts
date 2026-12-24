@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 
 const id = z.string().trim().min(1).max(128);
 const time = z.string().datetime({ offset: true });

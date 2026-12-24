@@ -74,6 +74,10 @@ test('OPEND-7224: only selected script lines and shots bound to the rendered cli
     { id: 'panel-video', source: 'panel', target: 'second' },
   );
   assert.deepEqual((await resolve()).shots.map(s => s.dialogue), [undefined, 'Comic line']);
+  const script = nodes.find(n => n.id === 'script')!;
+  script.data.scriptShots = [{ ...shot('Line from another branch'), visualBindingDetached: true }];
+  assert.deepEqual((await resolve()).shots, [], 'A copied shot missing its visual must not follow an old branch');
+  script.data.scriptShots = [shot('Comic line')];
   edges.push({ id: 'draft-panel', source: draft.id, target: 'panel' });
   assert.deepEqual((await resolve()).shots, [], 'A clip with two unbound source scripts is ambiguous');
   edges.pop();

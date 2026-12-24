@@ -12,7 +12,7 @@ export class AgentTurnError extends Error {
     return {
       code: this.code,
       resetAt: typeof reset === 'string' ? reset : date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined,
-      rechargeUrl: safeRechargeUrl(this.details?.rechargeUrl),
+      rechargeUrl: safeRechargeUrl(this.details?.rechargeUrl, ''),
     };
   }
 

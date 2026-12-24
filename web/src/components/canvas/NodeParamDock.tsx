@@ -129,10 +129,12 @@ import {
   modelSupportsMode,
   resolveNodeModeSwitchPatch,
   resolveVideoModelSelectionPlan,
+  showTakeSelector, textModeOptions,
 } from './nodeModeSelection';
 import { useI18n } from '@/store/useI18n';
 import { createStageActor, resolveStageActors, STAGE_ACTOR_LIMIT } from '@/utils/stage3dActors';
-import { queueCopy } from '@/i18n/video-orders';
+import { editRecoveryId } from './editRecovery';
+import { queueCopy, videoOrders } from '@/i18n/video-orders';
 import { hasConfiguredByokProvider, isPaidMultimodalPlan } from '@/utils/monetization';
 import { buildWorkspacePath } from '@/router/paths';
 import { isHostChromeMode } from '@/utils/hostChrome';
@@ -155,9 +157,10 @@ import {
 import { ImageSpecPopoverContent, VideoSpecPopoverContent } from './DockSpecControls';
 import { DockPortraitHint } from './DockPortraitHint';
 import { RatioGlyph } from './RatioGlyph';
+import { MediaRetryActions, useMediaRetry } from './MediaRetryActions';
 import { useDockCostLabel } from './useDockCostLabel';
 import {
-  computeDockPopoverLayout,
+  computeDockPopoverLayout, getCanvasElements,
   type DockPopoverAlign,
   type DockPopoverLayoutResult,
 } from './dockPopoverPosition';
@@ -193,15 +196,6 @@ const POPOVER_ALIGN: Record<DockPopoverKind, DockPopoverAlign> = {
 };
 
 const TOP_ROW_POPOVERS = new Set<DockPopoverKind>(['add-ref', 'presets', 'top-more', 'at-ref', 'more']);
-
-function getCanvasElements(dock: HTMLElement | null) {
-  const stage = dock?.closest('.otv-flow-wrap');
-  const bottomBar = stage?.querySelector('.otv-canvas-bottom-bar');
-  const actions = dock?.dataset.nodeId
-    ? stage?.querySelector(`.otv-node-actions[data-id="${CSS.escape(dock.dataset.nodeId)}"]`)
-    : null;
-  return { stage, bottomBar, actions };
-}
 
 interface DockPopoverPortalProps {
   kind: DockPopoverKind;
@@ -465,12 +459,8 @@ function SpeechVoicePicker({ state, data, isZh, apply, cancel }: {
   );
 }
 
-function getModalityForNode(type: CanvasNode['type']): ModelModality {
-  if (type === 'image') return 'image';
-  if (type === 'video') return 'video';
-  if (type === 'audio') return 'audio';
-  return 'text';
-}
+const getModalityForNode = (type: CanvasNode['type']): ModelModality =>
+  type === 'image' || type === 'video' || type === 'audio' ? type : 'text';
 
 const STAGE3D_LIGHTING_ORDER = ['studio', 'cyber', 'golden'] as const;
 const STAGE3D_LIGHTING_LABELS: Record<(typeof STAGE3D_LIGHTING_ORDER)[number], { zh: string; en: string }> = {
@@ -853,6 +843,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const models = useAppStore((s) => s.models);
   const defaultModels = useAppStore((s) => s.userSettings.defaultModels);
   const modelsStatus = useAppStore((s) => s.modelsStatus);
+  const completeCatalog = useAppStore(s => s.modelsStatus === 'ready' && s.modelsLoaded &&
+    !s.modelWarnings.some(w => !w.modality || w.modality === 'video'));
   const refreshModels = useAppStore((s) => s.refreshModels);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
   const providers = useAppStore((s) => s.providers);
@@ -1151,8 +1143,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     ? (isZh ? '正在检查模型' : 'Checking model')
     : (isZh ? '目录加载失败' : 'Catalog error');
   const validationIssue = useMemo(() => node.type === 'editor' ? null : validateCanvasNodeInputs(canvas, node, {
-    locale, entities: activeProjectEntities, models, mediaHealth: canvasMediaHealth,
-  }), [canvas, node, locale, activeProjectEntities, models, canvasMediaHealth]);
+    locale, entities: activeProjectEntities, models, completeCatalog, mediaHealth: canvasMediaHealth,
+  }), [canvas, node, locale, activeProjectEntities, models, completeCatalog, canvasMediaHealth]);
   const input = useRunInput(node.id, validationIssue?.code, promptEditorRef);
   const conflict = input.workflowConflict ?? (
     validationIssue?.code === 'video_frame_reference_conflict' || validationIssue?.code === 'video_lipsync_model_conflict' ||
@@ -1164,11 +1156,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const mediaIssue = useMemo(
     () =>
       validateCanvasNodeMediaHealth(canvas, node, {
-        locale,
-        entities: activeProjectEntities,
-        models, mediaHealth: canvasMediaHealth,
+        locale, entities: activeProjectEntities, models, completeCatalog, mediaHealth: canvasMediaHealth,
       }),
-    [canvas, node, locale, activeProjectEntities, models, canvasMediaHealth],
+    [canvas, node, locale, activeProjectEntities, models, completeCatalog, canvasMediaHealth],
   );
   const isAudioNode = node.type === 'audio';
   const audioMode =
@@ -1188,7 +1178,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     : voiceState.pendingVerification ? (isZh ? '音色待核验' : 'Voice pending')
     : voiceBlocked ? (isZh ? '选择音色' : 'Choose voice') : (isZh ? '模型默认' : 'Model default');
   const [maskBusy, setMaskBusy] = useState(false);
-  const isRunBlocked = maskBusy || voiceBlocked || !nodeModelCheck.ready || Boolean(conflict) || Boolean(invalidUpscale) || Boolean(mediaIssue);
+  const recoverEdit = useAppStore(s => editRecoveryId(s, node));
+  const isRunBlocked = maskBusy || (!recoverEdit && (voiceBlocked || !nodeModelCheck.ready || !!conflict || !!invalidUpscale || !!mediaIssue));
   const showCatalogErrorNotice = shouldShowCatalogErrorNotice({
     node,
     availability: nodeModelCheck,
@@ -1223,13 +1214,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     isArkVideoModel(videoProvider.id, videoProvider.baseUrl ?? '', currentModel?.id ?? modelId)
     ? resolveCanvasVideoMode(canvas, node) : undefined;
   const resolved = compatibleVideoModel(models, node.data.model, node.data.providerId);
-  const implicit = !node.data.mode?.trim();
   const fallback = arkMode ?? normalizeVideoMode(node.data.mode, modelId);
   const activeVideoMode = node.type !== 'video' ? undefined
-    : implicit && resolved?.compatible?.protocol === 'openai-videos'
-      ? resolveCanvasVideoMode(canvas, node, videoMediaInputs.imageCount > 0, resolved, videoMediaInputs.videoCount > 0)
-      : implicit && videoProvider?.kind === 'openai-compatible' && fallback === 'video-to-video'
-        ? normalizeVideoMode(undefined, undefined, videoMediaInputs.imageCount > 0) : fallback;
+    : !node.data.mode?.trim() && (resolved?.compatible?.protocol === 'openai-videos' || fallback === 'video-to-video')
+      ? resolveCanvasVideoMode(canvas, node, videoMediaInputs.imageCount > 0, resolved, videoMediaInputs.videoCount > 0,
+          completeCatalog ? models : undefined) : fallback;
   const strictVideoMode = activeVideoMode && isStrictVideoTaskMode(activeVideoMode) ? activeVideoMode : undefined;
   const sync = strictVideoMode === 'lipsync' && currentModel?.compatible?.protocol === 'sync-lipsync';
   const filteredModels = useMemo(() => {
@@ -1275,6 +1264,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     return { compatibleModels: compatible, incompatibleModels: incompatible };
   }, [node.type, modelTab, activeVideoMode, strictVideoMode, filteredModels, videoMediaInputs, isZh]);
 
+  const hasScriptShots = node.type === 'script' && Boolean(node.data.scriptShots?.length);
   const modeOptions = useMemo<Array<{ id: GenerationMode; label: string }>>(() => {
     if (node.type === 'video') {
       return [
@@ -1302,11 +1292,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         { id: 'text-to-music', label: isZh ? '背景音乐' : 'BGM' },
       ];
     }
-    return [
-      { id: 'chat', label: isZh ? '文本生成' : 'Text Gen' },
-      { id: 'director', label: isZh ? '分镜导演' : 'Director' },
-    ];
-  }, [node.type, isZh]);
+    return textModeOptions(translations.scriptShots, hasScriptShots);
+  }, [node.type, isZh, hasScriptShots, translations.scriptShots]);
 
   const audioModesFor = (model: ModelDescriptor) => model.supportedModes?.length
     ? model.supportedModes.map(mode => normalizeAudioMode(mode))
@@ -1550,11 +1537,18 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const editorTimeline = node.type === 'editor' ? node.data.editorTimeline : undefined;
   const editorPlan = node.type !== 'editor' ? undefined
     : editorTimeline ? timelineSources(editorTimeline) : connectedSources(canvas, node.id);
-  const handleRun = () => {
+  const media = useMediaRetry(node, canvas, isRunning || embedded);
+  const handleRun = () => { if (!media.retry) runChoice(); };
+  const runChoice = (choice?: import('@shared/media-retry').MediaChoice) => {
     setOpenPop(null);
     if (isRunning || runInFlightRef.current || editorPlan?.blocked) return;
-    if (mediaIssue && !editorTimeline) return pushToast(mediaIssue.message, 'warning');
-    if (!nodeModelCheck.ready) return pushToast(nodeModelCheck.reason, 'warning');
+    if (choice?.action === 'recover' && media.retry && media.retry !== 'error' && media.retry.state === 'lookup') {
+      runInFlightRef.current = true;
+      void runNode(node.id, undefined, undefined, choice).finally(() => { runInFlightRef.current = false; media.refresh(); });
+      return;
+    }
+    if (!recoverEdit && mediaIssue && !editorTimeline) return pushToast(mediaIssue.message, 'warning');
+    if (!recoverEdit && !nodeModelCheck.ready) return pushToast(nodeModelCheck.reason, 'warning');
     if (isRunBlocked && !editorTimeline) return;
     const pid = useAppStore.getState().activeProjectId;
     trackUiClick('canvas_run', 'run_node', {
@@ -1562,23 +1556,23 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       trigger: 'node_dock',
       ...(pid ? { work_id: pid } : {}),
     });
-    if (node.type !== 'editor') {
-      if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
-        trackUiClick('canvas_run', 'run_blocked', {
-          option_value: validationIssue.code || 'validation',
-          trigger: 'run_node',
-          ...(pid ? { work_id: pid } : {}),
-        });
-        pushToast(validationIssue.message, 'warning');
-        input.request(validationIssue.code);
-        return;
-      }
+    if (!recoverEdit && validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
+      trackUiClick('canvas_run', 'run_blocked', {
+        option_value: validationIssue.code || 'validation',
+        trigger: 'run_node',
+        ...(pid ? { work_id: pid } : {}),
+      });
+      pushToast(validationIssue.message, 'warning');
+      input.request(validationIssue.code);
+      return;
     }
     runInFlightRef.current = true;
     if (node.type === 'editor') setStitching(true);
-    const task = node.type === 'editor' ? stitchCanvas(timelineStitchOptions(node.id, editorTimeline)) : runNode(node.id);
+    const task = recoverEdit ? useAppStore.getState().recoverVideoOrder(recoverEdit)
+      : node.type === 'editor' ? stitchCanvas(timelineStitchOptions(node.id, editorTimeline)) : runNode(node.id, undefined, undefined, choice);
     void Promise.resolve(task).finally(() => {
       runInFlightRef.current = false;
+      if (choice) media.refresh();
       if (node.type === 'editor') setStitching(false);
     });
   };
@@ -2073,10 +2067,12 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [isAudioNode, node, canvas, promptLength],
   );
   const costId = React.useId();
-  const costLabel = useDockCostLabel({
+  const estimate = useDockCostLabel({
     node, canvas, models, modelId, model: effectiveModel, promptLength: billableLength, atlasHasApiKey,
-    blocked: isRunBlocked, catalogReady: nodeModelCheck.catalogState === 'ready',
+    retryCount: media.retry && media.retry !== 'error' && media.retry.state === 'partial' ? media.retry.remaining : undefined,
+    blocked: isRunBlocked || !!recoverEdit || (hasScriptShots && selectedMode === 'manual'), catalogReady: nodeModelCheck.catalogState === 'ready',
   });
+  const costLabel = estimate();
   const resolvedPopoverDirection = popoverDirection ?? (placement === 'top' ? 'down' : 'up');
 
   const isVisualNode = node.type === 'image' || node.type === 'video';
@@ -3345,7 +3341,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                         const stillInvalid = validateCanvasNodeMediaHealth(canvas, node, {
                           locale,
                           entities: activeProjectEntities,
-                          models, mediaHealth: nextHealth,
+                          models, completeCatalog, mediaHealth: nextHealth,
                         });
                         if (stillInvalid) {
                           pushToast(stillInvalid.message, 'warning');
@@ -3456,6 +3452,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         )}
 
         </div>
+        <MediaRetryActions {...media} run={runChoice} cost={estimate} blocked={isRunBlocked} />
         <div className="otv-dock-footer-bar">
           <div className="otv-dock-footer-controls">
             {/* Model Picker */}
@@ -3799,7 +3796,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                     }
                     return (
                       <div className="otv-form-stack" style={{ gap: 'var(--od-space-10)' }}>
-                        {takes.length > 1 && (
+                        {showTakeSelector(takes.length, hasScriptShots, selectedMode) && (
                           <div className="otv-form-row">
                             <span>{isZh ? '生成版本' : 'Takes'}</span>
                             <div className="otv-node-takes">
@@ -4053,7 +4050,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </div></>}
 
-            <span
+            {!media.retry && <span
               className={cn(
                 'otv-dock-run-wrap',
                 isActive && 'is-running',
@@ -4064,7 +4061,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   ? queuedJob
                     ? qCopy.cancelQueueNoCharge
                     : qCopy.queuedWaiting
-                  : conflict?.message ??
+                  : recoverEdit ? videoOrders[locale].checkOriginal : conflict?.message ??
                     mediaIssue?.message ??
                     (voiceBlocked ? voiceLabel : undefined) ??
                     (invalidUpscale
@@ -4129,7 +4126,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   <span>
                     {isActive
                       ? qCopy.generatingShort
-                      : conflict
+                      : recoverEdit ? videoOrders[locale].checkOriginal : conflict
                         ? conflictAction
                         : mediaIssue
                           ? translations.workspace.replaceMedia
@@ -4145,6 +4142,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                                   : isZh
                                     ? '当前不可用'
                                     : 'Unavailable'
+                                : hasScriptShots && selectedMode === 'manual' ? translations.scriptShots.run
                                 : embedded && (node.data.outputAssets?.length ?? 0) > 0
                                   ? isZh
                                     ? '更新生成'
@@ -4155,7 +4153,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                   </span>
                 </Button>
               )}
-            </span>
+            </span>}
           </div>
         </div>
       </div>

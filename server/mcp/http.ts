@@ -912,7 +912,7 @@ export async function handleMcpHttp(
     transport: 'http', studioOrigin: serverDeps.studioOrigin,
     clientApp: session?.clientApp,
     dshPanel: req.headers.get('X-OpenTV-Host') === 'dsh',
-    locale: req.headers.get('accept-language')?.split(',')[0]?.trim(),
+    locale: turn?.locale ?? req.headers.get('accept-language')?.split(',')[0]?.split(';')[0]?.trim(),
     trackingContext: turn?.trackingContext ?? extractRequestTrackingContext(req, 'external_mcp'),
   };
 

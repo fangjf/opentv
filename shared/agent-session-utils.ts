@@ -1,6 +1,8 @@
-import type { AgentExecutionMode, AgentPermissionMode, AgentSession, AgentTaskSummary } from './types.ts';
+import type { AgentExecutionMode, AgentPermissionMode, AgentSession, AgentTaskSummary, MentionItem } from './types.ts';
 
 export interface CreateSessionInput {
+  locale?: string;
+  firstTurn?: { models: string; mentions?: MentionItem[] };
   textOnlyTarget?: string;
   returnSessionId?: string;
   id?: string;
@@ -11,6 +13,16 @@ export interface CreateSessionInput {
   mode?: AgentExecutionMode;
   permissionMode?: AgentPermissionMode;
   canvasId?: string;
+}
+
+export function validFirstTurn(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== 'object') return false;
+  const { models, mentions } = value as Record<string, unknown>;
+  return typeof models === 'string' && (mentions === undefined || (Array.isArray(mentions) &&
+    mentions.every(item => item?.kind === 'model' && typeof item.id === 'string' &&
+      typeof item.label === 'string' && typeof item.value === 'string' &&
+      (item.modality === undefined || typeof item.modality === 'string'))));
 }
 
 export interface UpdateAgentSessionPatch {

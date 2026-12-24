@@ -38,6 +38,7 @@ export function manageOpenDesignFixture(t: TestContext, home: string) {
   });
 
   return {
+    mediaBatches: originalEnv.OPENTV_MEDIA_BATCHES === '1',
     setEnvironment(values: NodeJS.ProcessEnv) {
       replaceEnvironment({
         OPENTV_PRISM_ENV: 'off',

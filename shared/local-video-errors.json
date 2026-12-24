@@ -1,0 +1,44 @@
+{
+  "node": {
+    "en-US": "Missing node. Install the node in ComfyUI and restart the engine.",
+    "zh-CN": "缺少此节点。请在 ComfyUI 中安装该节点并重启引擎。",
+    "ja-JP": "このノードを ComfyUI にインストールし、エンジンを再起動してください。",
+    "ko-KR": "ComfyUI에 이 노드를 설치하고 엔진을 다시 시작하세요."
+  },
+  "model": {
+    "en-US": "Model unavailable. Install and load this model in the local engine.",
+    "zh-CN": "此模型不可用。请在本地引擎中安装并加载该模型。",
+    "ja-JP": "ローカルエンジンにこのモデルをインストールして読み込んでください。",
+    "ko-KR": "로컬 엔진에 이 모델을 설치하고 불러오세요."
+  },
+  "endpoint": {
+    "en-US": "Video endpoint unavailable. Check the engine and server address in Settings.",
+    "zh-CN": "视频接口不可用。请在设置中核对引擎和服务地址。",
+    "ja-JP": "動画 API が使えません。設定でエンジンとアドレスを確認してください。",
+    "ko-KR": "동영상 API를 사용할 수 없습니다. 설정에서 엔진과 주소를 확인하세요."
+  },
+  "invalid_request": {
+    "en-US": "Local H3 rejected the video request. Check the model, dimensions and inputs.",
+    "zh-CN": "本地 H3 拒绝了视频请求。请检查模型、视频尺寸和输入素材。",
+    "ja-JP": "ローカル H3 が動画リクエストを拒否しました。モデル、サイズ、入力を確認してください。",
+    "ko-KR": "로컬 H3가 동영상 요청을 거부했습니다. 모델, 크기 및 입력을 확인하세요."
+  },
+  "engine_not_ready": {
+    "en-US": "Local H3 is busy or still loading. Wait until it is ready and retry.",
+    "zh-CN": "本地 H3 正忙或仍在加载，请等引擎就绪后重试。",
+    "ja-JP": "ローカル H3 の準備ができてから再試行してください。",
+    "ko-KR": "로컬 H3가 준비된 후 다시 시도하세요."
+  },
+  "connection_failed": {
+    "en-US": "Cannot reach local H3. Check the address and port.",
+    "zh-CN": "无法连接本地 H3。请检查服务地址和端口。",
+    "ja-JP": "ローカル H3 に接続できません。アドレスとポートを確認してください。",
+    "ko-KR": "로컬 H3에 연결할 수 없습니다. 주소와 포트를 확인하세요."
+  },
+  "response": {
+    "en-US": "Local H3 returned an error. Check the engine logs.",
+    "zh-CN": "本地 H3 返回错误，请查看引擎日志。",
+    "ja-JP": "ローカル H3 のエラーです。エンジンのログを確認してください。",
+    "ko-KR": "로컬 H3 오류입니다. 엔진 로그를 확인하세요."
+  }
+}

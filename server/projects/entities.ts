@@ -17,6 +17,7 @@ import { CanvasRevisionConflictError, type ProjectStore, readJsonFile, writeJson
 const CAST_VOICES = ['Zephyr', 'Puck', 'Kore', 'Fenrir'] as const;
 
 export interface ExtractEntitiesOptions {
+  locale?: string;
   signal?: AbortSignal;
   onPersist?: () => void;
   text?: string;
@@ -272,6 +273,7 @@ ${sourceText}
 
   const createdNodes: CanvasNode[] = [];
   if (opts.createCharacterNodes && canvas) {
+    const { views } = await store.creationNames(opts.locale);
     const characters = merged.filter((e) => e.kind === 'character');
     const charImgBinding = await providers
       .resolveNodeModelBinding?.({ nodeType: 'image', mode: 'text-to-image', aspectRatio: '16:9' })
@@ -291,7 +293,7 @@ ${sourceText}
           y: -220,
         },
         data: {
-          label: `角色三视图 · ${char.name}`,
+          label: `${views} · ${char.name}`,
           nodeType: 'image',
           status: 'idle',
           mode: 'text-to-image',

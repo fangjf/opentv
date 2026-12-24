@@ -28,6 +28,7 @@ import { useAppStore, type CanvasToolMode, type ViewMode } from '@/store/useAppS
 import { trackUiClick } from '@/tracking/tracert';
 import { useI18n } from '@/store/useI18n';
 import type { CanvasInputMode } from '@/utils/canvasInput';
+import { allEditRecoveries } from './editRecovery';
 import { useCanvasInteraction } from './CanvasInteractionContext';
 
 interface CanvasBottomBarProps {
@@ -79,25 +80,45 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
 
   const copy = getInteractiveStudioCopy(locale).toolbar;
   const nodeCount = canvas?.nodes.length ?? 0;
-  const isWorkflowRunning = Boolean(
+  const recoveringRef = React.useRef(false);
+  const [recovering, setRecovering] = useState(false);
+  const isWorkflowRunning = recovering || Boolean(
     canvas?.nodes.some((n) => n.data.status === 'running' || n.data.status === 'queued'),
   );
   const currentIds = directorBranches ? [...directorBranches.current] : undefined;
-  const workflowDisabledReason = currentIds?.length === 0
+  const blocked = currentIds?.length === 0
     ? copy.noShots
     : workflowDisabledReasonFor(currentIds);
   const hasOtherBranches = Boolean(directorBranches?.other.size);
-  const allDisabledReason = hasOtherBranches && runMenuOpen ? workflowDisabledReasonFor() : undefined;
+  const allBlocked = currentIds ? hasOtherBranches && runMenuOpen && workflowDisabledReasonFor() : blocked;
+  const project = useAppStore(s => allBlocked ? s.getActiveProject() : undefined);
+  const recoveries = React.useMemo(() => allEditRecoveries(canvas, project), [canvas, project]);
+  const workflowDisabledReason = !currentIds && recoveries ? undefined : blocked;
+  const allDisabledReason = recoveries ? undefined : allBlocked || undefined;
   const runLabel = currentIds
     ? copy.runCurrent(currentIds.length)
     : copy.runAll;
 
-  const handleRun = (scope: WorkflowScope) => {
+  const handleRun = async (scope: WorkflowScope) => {
+    if (recoveringRef.current) return;
     const currentShots = 'nodeIds' in scope;
     trackUiClick('canvas_run', currentShots ? 'run_selected' : 'run_all', {
       ...(activeProjectId ? { work_id: activeProjectId } : {}),
       ...(currentShots ? { option_value: 'current_shots' } : {}),
     });
+    // Keep a blocked workflow off the submission path even if its orders change after render.
+    if (!currentShots && recoveries) {
+      recoveringRef.current = true;
+      setRecovering(true);
+      try {
+        const { recoverVideoOrder } = useAppStore.getState();
+        for (const id of recoveries) await recoverVideoOrder(id);
+      } finally {
+        recoveringRef.current = false;
+        setRecovering(false);
+      }
+      return;
+    }
     void runWorkflow(scope);
   };
 
@@ -457,7 +478,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
                 <RiPlayLine size={12} aria-hidden="true" />
               )
             }
-            onClick={() => handleRun(currentIds ? { nodeIds: currentIds } : { all: true })}
+            onClick={() => void handleRun(currentIds ? { nodeIds: currentIds } : { all: true })}
             aria-label={runLabel}
             aria-describedby={workflowDisabledReason && !isWorkflowRunning && !anyMenuOpen ? 'canvas-run-reason' : undefined}
             title={workflowDisabledReason ?? (currentIds
@@ -503,7 +524,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
                   title={allDisabledReason}
                   onClick={() => {
                     setRunMenuOpen(false);
-                    handleRun({ all: true });
+                    void handleRun({ all: true });
                   }}
                 >
                   {copy.runAllCount(nodeCount)}

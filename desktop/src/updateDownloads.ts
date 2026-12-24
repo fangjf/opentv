@@ -51,11 +51,14 @@ export function restrictDownloads(updater: Updater, platform: NodeJS.Platform, a
   updater.disableWebInstaller = true;
   updater.isUpdateSupported = info => {
     const { version, files } = info;
-    if (!displayVersion(version) || 'packages' in info || !Array.isArray(files) || !files.length ||
-        !files.every(file => validPayload(file.url, version, platform, arch) &&
+    const validVersion = displayVersion(version);
+    if (!validVersion || 'packages' in info || !Array.isArray(files) || !files.length ||
+        !files.every(file => validPayload(file?.url, version, platform, arch) &&
           typeof file.sha512 === 'string' && /^[A-Za-z0-9+/]{86}==$/.test(file.sha512) &&
           !file.isAdminRightsRequired)) {
-      throw new Error('Invalid desktop update metadata');
+      throw Object.assign(new Error('Invalid desktop update metadata'), {
+        code: validVersion ? 'ERR_UPDATER_INVALID_FILES' : 'ERR_UPDATER_INVALID_VERSION',
+      });
     }
     return supported(info);
   };

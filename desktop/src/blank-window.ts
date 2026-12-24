@@ -5,18 +5,21 @@ type WindowProbe = Listener & {
   isDestroyed(): boolean;
   isVisible(): boolean;
   isMinimized(): boolean;
-  webContents: Listener & { getURL(): string; executeJavaScript(code: string): Promise<boolean> };
+  webContents: Listener & { getURL(): string; executeJavaScript(code: string): Promise<boolean | 'hidden'> };
 };
 
 const sampled = Math.random();
 let lastReport = -Infinity;
 
-// The renderer returns a boolean only. Never read canvas contents or take screenshots.
+// Return only the probe result. React replaces the initial splash on its first
+// commit, but a failed entry module can leave it in place after load.
 const check = `(() => {
   const root = document.getElementById('root');
-  return document.readyState === 'complete' && !document.hidden && !!root &&
-    !window.flushCanvasSaves &&
-    !Array.from(root.children).some(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) &&
+  if (document.hidden) return 'hidden';
+  if (document.readyState !== 'complete' || !root || window.flushCanvasSaves) return false;
+  const children = Array.from(root.children).filter(el => el.tagName !== 'STYLE');
+  if (children.length === 1 && children[0].classList?.contains('otv-boot-splash')) return true;
+  return !children.some(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) &&
     !root.innerText.trim();
 })()`;
 
@@ -29,26 +32,44 @@ export function guardBlankWindow(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let done = false;
+  let deferred = false;
+  let retryHidden = false;
   function reset() {
     generation++;
     clearTimeout(timer);
+    timer = undefined;
+    deferred = false;
+    retryHidden = false;
   }
   function schedule() {
-    reset();
-    if (done) return;
-    const attempt = generation;
+    if (done || timer) return;
+    deferred = false;
+    const attempt = ++generation;
     timer = setTimeout(() => void probe(attempt), 15_000);
     timer.unref();
   }
+  function defer() {
+    deferred = true;
+    // An activation can precede the visibility update. Consume it only once.
+    if (retryHidden) {
+      retryHidden = false;
+      schedule();
+    }
+  }
   async function probe(attempt: number, previousUrl?: string) {
+    timer = undefined;
     try {
       const origin = current();
-      if (done || !origin || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
+      if (done || !origin || win.isDestroyed()) return;
+      if (!win.isVisible() || win.isMinimized()) return defer();
       const url = contents.getURL();
       if (previousUrl && previousUrl !== url) return;
-      if (new URL(url).origin !== new URL(origin).origin || !await contents.executeJavaScript(check)) return;
-      if (generation !== attempt || current() !== origin || win.isDestroyed() || !win.isVisible() ||
-          win.isMinimized() || contents.getURL() !== url) return;
+      if (new URL(url).origin !== new URL(origin).origin) return;
+      const result = await contents.executeJavaScript(check);
+      if (generation !== attempt || current() !== origin || win.isDestroyed() || contents.getURL() !== url) return;
+      if (result === 'hidden' || !win.isVisible() || win.isMinimized()) return defer();
+      retryHidden = false;
+      if (result !== true) return;
       if (!previousUrl) {
         timer = setTimeout(() => void probe(attempt, url), 5000);
         timer.unref();
@@ -66,10 +87,14 @@ export function guardBlankWindow(
       if (generation === attempt) reset();
     }
   }
-  contents.on('did-finish-load', schedule);
+  contents.on('did-finish-load', () => { reset(); schedule(); });
   contents.on('did-start-loading', reset);
-  win.on('show', schedule);
-  win.on('restore', schedule);
+  for (const event of ['show', 'restore', 'focus']) {
+    win.on(event, () => {
+      retryHidden = true;
+      if (event !== 'focus' || deferred) schedule();
+    });
+  }
   win.on('closed', () => { done = true; reset(); });
   schedule();
 }

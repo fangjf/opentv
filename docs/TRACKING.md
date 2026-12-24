@@ -101,7 +101,7 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 | `desktop_stall` | 稳定性 | Electron 主进程 | 每进程角色每 5 分钟至多一次 | [卡顿采样](../desktop/src/stability.ts) | 卡顿分布 |
 | `desktop_sidecar_health` | 稳定性 | Electron 主进程 | 本地服务首次异常及恢复 | [服务健康](../desktop/src/stability.ts) | 重启震荡 |
 | `desktop_startup` | 性能 | Electron 主进程 | 首页或画布首次可见 | [首帧采集](../desktop/src/firstFrame.ts) | 各阶段 P50 / P95 |
-| `desktop_recovery_event` | 稳定性 | Electron 主进程 | 空白窗口请求重载，每进程抽样 5%，每分钟最多一次 | [白屏探针](../desktop/src/blank-window.ts) | 自动恢复尝试 |
+| `desktop_recovery_event` | 稳定性 | Electron 主进程 | 空白窗口或停留在静态启动画面的窗口请求重载，每进程抽样 5%，每分钟最多一次 | [白屏探针](../desktop/src/blank-window.ts) | 自动恢复尝试 |
 | `daemon-health` | 性能 | Desktop sidecar | 每进程抽样 5%，每分钟最多一次 | [看门狗](../server/desktop-watchdog.ts) | V8 堆压力 |
 | `desktop_fps_sample` | 性能 | Desktop 前端 | 每页抽样 5%，前台每分钟最多一次 | [帧采样](../web/src/tracking/fps.ts) | 前台帧率 |
 | `desktop_memory_sample` | 性能 | Electron 主进程 | 按主进程抽样 5%，每分钟最多一条 | [内存采样](../desktop/src/memory-sampler.ts) | 分进程 RSS |
@@ -186,7 +186,7 @@ OpenDesign 账号请求仅对正式 API 和 Link 两个精确 HTTPS origin 发�
 | `model_picker` | `upgrade_cta` | `core` | `hook_id: 'model_picker_upgrade'`、`entry_id`、`option_value`（模态）、`work_id` | 模型选择面板内多模态升级引导可见 |
 | `agent_panel` | `panel` / `empty_state` / `session_drawer` / `agent_picker` / `settings_popover` | `core` / `navigation` | `option_value`（`sidebar \| floating`）、`work_id` | 右侧导演助手面板、空态示例卡、历史会话抽屉、模型选择器或设置浮层曝光 |
 | `agent_card` | `choice_card` / `approval_card` | `core` | `work_id`、`chat_id`、`turn_id`（选择卡）或 `option_value`（审批类型） | Agent 返回结构化选择卡或危险操作审批卡 |
-| `agent_error` | `paywall_cta` / `signin_cta` | `core` | `hook_id`（`agent_topup \| agent_upgrade \| agent_auth_signin`）、`entry_id`、`work_id` | Agent 面板出现余额不足 / 套餐受限 / 未登录引导卡 |
+| `agent_error` | `paywall_cta` / `signin_cta` | `core` | `hook_id`（`agent_topup \| agent_upgrade \| agent_auth_signin`）、`entry_id`、`work_id` | Agent 面板出现余额不足 / 套餐受限 / 未登录引导卡。余额不足曝光用 option_value 区分发送前拦截（preflight）和执行时余额错误（server_402），前者不产生 turn_finished |
 | `billing_toast` | `paywall_cta` | `core` | `hook_id`（`toast_billing_topup \| toast_billing_upgrade`）、`entry_id`、`work_id` | 全局计费告警 Toast 出现升级/充值 CTA |
 | `session_expired_bar` | `banner` | `core` | `hook_id: 'session_expired_401'`、`entry_id`、`work_id` | 顶部全局会话过期恢复横幅可见 |
 
@@ -310,11 +310,16 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
   - `work_id`: 项目 ID；`chat_id` / `turn_id`: 仅 Agent 触发时附带
   - `node_type`: `'text' | 'script' | 'director' | 'image' | 'video' | 'audio' | 'editor' | 'stage3d'`
   - 以下字段仅终态上报。`task_id` 为最后一次接受的 OpenDesign 媒体任务 ID（1–120 位英数字、下划线、连字符），`task_id_source=platform`。无合法上游 ID 时用本次 `generation_id`，`task_id_source=local`。不上传自定义接口返回的预测 ID。
+  - `requested_count` 是本次请求的生成条数（1–4），`succeeded_count` 是本次成功写入节点历史的条数，`failed_count` 等于前两者之差，包含失败、取消和未执行的条数。单条也记录三个字段。每条按一次生成计数，末条版本聚合的资产和旧版本不重复计数。无画布节点的单条任务按既有终态判断成功。
+  - `node_id` 仅用于关联同一节点的多次执行。对项目、画布、节点编号构成的 JSON 数组做 SHA-256，记录 64 位小写十六进制摘要。节点编号可由外部指定，禁止上报原值、节点名或提示词。无节点的任务省略该字段。
   - 视频终态的 `has_first_frame` 和 `has_last_frame` 分别表示是否发送首帧和尾帧。平台视频按提交载荷中的 `first_frame` 和 `last_frame` 角色计，风格参考图不算首帧。尚未提交时使用已解析的输入。无法判断时两项均省略，分析时要区分缺失和 `false`。
-  - 节点失败沿用 `failure_stage`。按准备输入和模型解析 `prepare`、读取或校验素材 `read`、上传 `upload`、询价 `quote`、排队 `queue`、提交 `submit`、轮询 `poll`、直接生成 `generate`、下载 `download` 和保存 `save` 区分。只标记导致终止的操作。可回退的询价失败不单独计失败。阶段细分不改变五段计时、工作流阶段或 `error_category`。未选模式时模型不可用，单节点记一次准备失败，整图预检记一次 `workflow_run_finished`（`preflight`，执行节点数为零）。
+  - 节点失败沿用 `failure_stage`。按准备输入和模型解析 `prepare`、读取或校验素材 `read`、上传 `upload`、询价 `quote`、排队 `queue`、提交 `submit`、轮询 `poll`、直接生成 `generate`、下载 `download` 和保存 `save` 区分。只标记导致终止的操作。生图前参考图读取或校验失败由原先的 `prepare` 改记 `read`。可回退的询价失败不单独计失败。阶段细分不改变五段计时、工作流阶段或 `error_category`。未选模式时模型不可用，单节点记一次准备失败，整图预检记一次 `workflow_run_finished`（`preflight`，执行节点数为零）。
   - 仅平台媒体任务接单后，轮询返回明确失败终态时记录 `upstream_error_code`。从任务的 `error.code` 或字符串 `error` 取值，去除首尾空白，统一小写。允许值为 `insufficient_balance`、`insufficient_credits`、`tier_limit_exceeded`、`plan_required`、`forbidden`、`not_entitled`、`unauthorized`、`auth_expired`、`invalid_token`、`token_expired`、`rate_limited`、`rate_limit_exceeded`、`too_many_requests`、`video_concurrency_limit_exceeded`、`request_state_unknown`、`content_policy_violation`、`input_image_rejected`、`inputimagesensitivecontentdetected`。未知或缺失记 `other`。不提取 HTTP 错误正文、下载错误或异常消息，不上传上游原文。
   - 仅 `billing_route=local` 且已识别引擎时记录 `local_engine`（`h3c`、`h3-ncnn`、`comfyui`、`freevideo`、`sglang`、`tela`）。预检也能识别引擎，该字段不代表已启动进程。仅本地 `outcome=failure` 记录 `local_failure_source`，按失败操作区分 `weights`、`executable`、`input`、`output`、`backend_route`（后端接口返回 404/405，不能据此断定缺路由）、`backend_response`、`unsupported`、`unknown`。沿用原 `error_category`。本地 HTTP 失败记录已知状态，输入和输出下载优先按资源标记。结构化错误码 `LOCAL_OUTPUT_INVALID` 归入 `output`，不匹配消息文本。新字段均不含路径、响应正文、模型名、设备标识或凭据。
   - 本地 H3 生图额外区分五个 `local_failure_source`。引擎未启用、仍在加载或返回 503 记 `engine_not_ready`，仅支持视频、缺少生图节点、接口明确不允许 POST 或提交返回 404/405 记 `endpoint_unsupported`，提交返回 400/422 或 ComfyUI 明确拒绝工作流记 `invalid_request`，连接失败记 `connection_failed`，引擎在生成阶段失败、超时、内存或进程退出以及未识别的引擎错误记 `generation_failed`。这五类分别使用 `local_image_` 加来源作为错误码。连接失败归为 `network`，503 归为 `server_error`，`generation_failed` 归为 `runtime`，其余归为 `validation`。仅提交和探测失败保留实际 HTTP 错误状态，未观测到错误状态记 0。旧服务不提供可选探测接口时，仍以实际提交结果为准。取消与超时沿用原分类。
+  - 本地 H3 视频提交的 `local_video_backend_response` 按 HTTP 状态分类，401/403 记 `auth`，429 记 `rate_limit`，5xx 记 `server_error`，其余（含 402）记 `runtime`。本地响应不推断云端余额、登录或套餐状态。
+  - 本地 H3 视频在提交前检查内置工作流节点和可识别的模型清单。缺节点或提交返回 404/405 记 `endpoint_unsupported`，缺模型或提交返回 503 记 `engine_not_ready`，提交返回 400/422 或工作流被拒记 `invalid_request`，提交连接失败记 `connection_failed`。错误码前缀为 `local_video_`，分类同生图。上传失败记 `input`。预检缺失不伪造 HTTP 状态，探测不可用时仍按原流程提交。
+  - 仅本地视频失败时按需记录 `local_missing_resource`，固定枚举为 `node`（未注册所需节点）、`model`（列表缺所需模型）、`endpoint`（提交接口返回 404/405，不能证明路由不存在）。普通 400 不推断缺失类型。该字段不含节点名、模型名、文件名、路径或错误正文。
   - Sculta 构建和渲染仅在失败时记录 `failure_stage=build | render | save`，从开始持久化文件到登记素材均为 `save`。按结构化错误码记录 `failure_reason=missing_input | engine_unavailable | unsupported | process | invalid_output | disk_full | permission | missing_file | other`，不解析脚本、日志或异常文本。
   - `http_status` 为结构化 HTTP 错误码或最后观测的 OpenDesign 媒体提交/轮询或主文本生成接口（含 AtlasCloud）状态码，未观测取 0。辅助审片不覆盖生成状态，图片提交重试前取消仍保留已观测的 503。HTTP 成功不等于生成成功，业务成功率用 `outcome`。`requeue_429_count` 只累计平台视频并发 429 确认重新入队的次数，排队通知、轮询重试及直接失败不计。
   - `t1_ms` 准备与上传、`t2_ms` 等待视频并发位、`t3_ms` 媒体提交、`t4_ms` 生成与轮询、`t5_ms` 结果下载与保存。使用单调时钟，各阶段多次进入累加，未进入记 0。无法拆分的直接调用计入 T4。五项取整之和为 `duration_ms`，终点为本次业务终态。
@@ -336,6 +341,7 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
   - `export_id` 为每次执行独立生成的 UUID，用于关联同一导出的开始与结束。排队未执行不计。仅终态包含耗时、结果、片段、字幕和错误字段。
   - `work_id`: 项目 ID；`export_kind`: `'video_stitch' | 'project_zip'`；`format`: `'mp4' | 'zip'`；`caller`: `'ui' | 'agent' | 'external_mcp'`
   - 界面拦下的空画面不提交导出。服务端复查时间线、已连接上游、指定路径或整画布时，缺少可合成画面的请求以 `clip_count=0` 和 `error_category=validation` 结束。
+  - HTTP 成片导出时，素材路径解析失败或文件缺失、不可读记 `error_category=asset_read`。旧数据中路径解析失败可能落在 `runtime`、`not_found` 等类别，文件校验失败多记 `validation`，不能仅凭旧值回填。解析中断时省略 `clip_count`，避免把部分计数当成总数。解析完成后仍报实际片段数。不上报文件名、路径或异常原文。Agent 和 MCP 在素材校验通过后才开始记录导出。
   - 覆盖完整 `POST .../stitch`（含 pre-stitch 校验失败）、`POST .../export`、Remake 成片拼接与自动补拍重拼，以及 MCP 导出/合成。
   - `duration_ms`: 整数毫秒；`outcome`: `'success' | 'failure' | 'cancelled'`；`clip_count` / `has_subtitles`（仅 `video_stitch`）；`error_category`: 仅非 `success` 时上报
 - **`turn_finished`**
@@ -359,7 +365,7 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
   - `client_app` 取 HTTP 会话或 stdio 连接初始化的 `clientInfo.name`。仅允许 `claude-code | claude-desktop | claude | codex | cursor | opencode | antigravity | workbuddy | windsurf | vscode | trae | kiro | dsh | hermes`，含 `codex-mcp-client`、`claude-ai`、`Visual Studio Code` 别名。未知名称记 `other`，缺省记 `none`。无效工具名记 `unknown`。
   - `tool_name`: `opentv_*` MCP 工具名；`transport`: `'http' | 'stdio'`；`duration_ms`: 整数毫秒；`outcome`: `'success' | 'failure'`；`error_category`: 仅失败时上报。
   - 外部 HTTP / stdio 的 `opentv_run_node` 和 `opentv_import_asset` 在公共工具层每次调用结束时记录一次，排除 Studio 轮次及协议层提前拒绝。`mcp_attempts` 为 0（未进入处理函数）或 1（已进入），不统计供应商尝试。`mcp_keyed` 仅表示是否有非空幂等键，导入固定为 false，不记录键值。
-  - `mcp_retry_action` 取 `none`（成功）、`fix_input`（参数校验失败或输入图片被拒）、`refresh_canvas`（版本冲突）、`cancelled`（取消后失败）、`retry_later`（派发前 EBUSY）或 `check_state`（其他失败）。只有 retry_later 允许调用方稍后重试。取消与断线均不能证明上游未扣费，重新操作前请核对任务与素材。外部 run_node 的执行器终态为取消时（包括停服、客户端断开），generation_finished 保留 cancelled，tool_call_finished 保留 failure，两者 error_category 统一为 cancelled，工具动作也为 cancelled。单纯提供方超时、结果未明仍为 check_state。
+  - `mcp_retry_action` 取 `none`（成功）、`fix_input`（参数校验失败或输入图片被拒）、`refresh_canvas`（版本冲突）、`cancelled`（取消后失败）、`retry_later`（派发前 EBUSY 或视频节点已被占用）或 `check_state`（其他失败）。只有 retry_later 允许调用方稍后重试。取消与断线均不能证明上游未扣费，重新操作前请核对任务与素材。外部 run_node 的执行器终态为取消时（包括停服、客户端断开），generation_finished 保留 cancelled，tool_call_finished 保留 failure，两者 error_category 统一为 cancelled，工具动作也为 cancelled。单纯提供方超时、结果未明仍为 check_state。
   - Studio 托管 CLI Agent 通过 `POST /mcp?turn=...` 调用时复用发起轮次 `surface`；进程内 Pi Agent 调用通过 `skipToolCallTracking` 跳过，不与 `turn_finished` 混计。
 
 #### Agent 与 MCP 连接结果
@@ -376,11 +382,11 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
 
 主进程通过 [`updateTracking.ts`](../desktop/src/updateTracking.ts) 复用 `OpenTvTracker`，本机服务停止后仍能记录安装错误。打包的 stable 和 test 更新渠道共用同一流程，开发版、none 渠道、Test API 不上报。主进程按本机服务的配置路径检查用户授权，沿用环境禁用、测试静默和配置损坏时停报的规则。
 
-所有更新事件均附带 `surface=desktop`、`current_version`、`target_version`、`platform`、`arch`、`update_source`、`release_channel`（均按实际更新渠道取 stable 或 test）。test 渠道额外允许数字后缀 `-test.N`，其余版本只保留三段数字，去掉可选前缀 `v`，未知或不合规时填 `unknown`。错误仅传 `error_category`，取值限定为 `network`、`checksum`、`signature`、`disk`、`other`、`not_applied`（仅安装确认），以及 `notification_disabled`、`platform_unavailable`、`dropped`（仅就绪通知展示失败）。不传异常原文、日志、路径、用户名、URL 或查询参数。
+所有更新事件均附带 `surface=desktop`、`current_version`、`target_version`、`platform`、`arch`、`update_source`、`release_channel`（均按实际更新渠道取 stable 或 test）。test 渠道额外允许数字后缀 `-test.N`，其余版本只保留三段数字，去掉可选前缀 `v`，未知或不合规时填 `unknown`。错误大类沿用 `error_category`，取值限定为 `network`、`checksum`、`signature`、`disk`、`other`、`not_applied`（仅安装确认），以及 `notification_disabled`、`platform_unavailable`、`dropped`（仅就绪通知展示失败）。不传异常原文、日志、路径、用户名、URL 或查询参数。
 
 | 事件 | 计数与属性 |
 | --- | --- |
-| `desktop_update_check_started`、`desktop_update_check_finished` | 两者都带 `trigger`，取首次发起的 `startup`、`scheduled`（每四小时随机浮动 ±15 分钟与唤醒复查）或 `manual`。并发加入同一次检查只计一次。`metadata_only=true` 表示仅检查元数据，包括已有就绪版本时的定时复查、便携版和 AppImage。手动操作也复查就绪版本。安装前的安全复查不独立上报。结束时带整数毫秒 `duration_ms`（检查开始到元数据返回或失败）及 `outcome=current / available / failure`，发现新版后下载失败不改变检查结果。 |
+| `desktop_update_check_started`、`desktop_update_check_finished` | 两者都带 `trigger`，取首次发起的 `startup`、`scheduled`（每四小时随机浮动 ±15 分钟与唤醒复查）或 `manual`。并发加入同一次检查只计一次。`metadata_only=true` 表示仅检查元数据，包括已有就绪版本时的定时复查、便携版和 AppImage。手动操作也复查就绪版本。安装前的安全复查不独立上报。结束时带整数毫秒 `duration_ms`（检查开始到元数据返回或失败）及 `outcome=current / available / failure`，发现新版后下载失败不改变检查结果。仅检查失败附带 `check_failure`，不改变原有 `error_category`。清单缺失为 `manifest_404`，响应解析或版本非法为 `manifest_invalid`，文件约束不符为 `invalid_files`，本地配置缺失或损坏为 `config_missing`、`config_invalid`，发布者校验失败为 `publisher`。其余限定为 `certificate`、`proxy`、`timeout`、`aborted`、`network`、`disk`、`empty_result`（检查未返回结果）、`unknown`。 |
 | `desktop_update_download_started` | 仅自动下载路径在发现新版后记录一次，含校验缓存包，不含已有就绪包的元数据复检。 |
 | `desktop_update_download_finished` | `outcome=success / failure`、整数毫秒 `duration_ms`、布尔值 `differential`。根据 electron-updater 6.8 的差分与回退日志前缀在本地判断，回退全量或未观察到差分时为 `false`。`transferred_bytes` 和 `total_bytes` 是最后一次下载进度回调的已传输字节及计划传输字节（差分时为增量，回退时为全量），无进度回调则不传。download_mode 取 unobserved（无信号）、no_cache（Mac 缺旧 ZIP）、delta（差分）、fallback（差分回退）。失败时 download_failure 仅取 connection、timeout、http_4xx、http_5xx、cancelled、other，描述末次失败。download_retry 标识本次下载由延迟自动复查触发。普通后台下载遇到明确的瞬时连接错误、超时或 HTTP 5xx 时，30 秒后至多复查一次，原失败仍保留。全量下载收到 HTTP 4xx 或 5xx 时，`error_category` 记为 `network`，不采集下载地址、响应文本或状态码。macOS 下载完成指 ZIP 摘要已校验，Squirrel 验签延至安装前。复用已暂存版本或交给浏览器下载不计。 |
 | `element_viewed`、`element_clicked` | `area=desktop_update`、`element=prompt`、`ui_tier=utility`、`page=other`、`prompt_kind=restart / release / notification / banner / settings`。静音通知以系统 `show` 为曝光，通知本体和操作按钮点击合计一次 `restart_install`。`banner` 是主窗口里的「新版本已就绪」常驻卡片：更新下载并校验完成且没有最低版本强制升级时显示，与系统通知是否弹出无关。每段可见期（就绪后首次显示、稍后到期再现、换版本或下次启动）只记一次曝光，渲染进程重载或重开窗口不重复计；点击记 `restart_install` 或 `later`，`later` 让本版本卡片隐藏 24 小时或到下次启动，到期由定时器、Mac 唤醒或窗口重新获得焦点触发再现。同一版本累计最多曝光 3 次，达到上限并收起后只保留可展开的小标记，不重复计曝光（跨启动计数，用户数据目录的 `update-reminders.json` 只记版本号和次数），设置里也保留状态和重启按钮。`settings` 是设置「关于」里的重启按钮，只记点击不记曝光。两者都由 Electron 主进程经更新埋点上报，受同一遥测同意控制；点击重启后按正常的 `install_started` 流程计安装，有任务运行而被拒绝时没有后续安装事件。点击的 `option_value` 为 `restart_install / later / open_download / skip_version`，仅打开下载页时 `nav_target=external`，其余为 `none`。 |
@@ -411,7 +417,7 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
   - `incident_id` 为上次启动生成的随机诊断编号，与该次 Sentry 事件的同名标签一致。旧记录缺少编号或格式不合法时省略，不补用本次启动的编号。
 - 用户数据目录 `desktop-session.json` 只保留一条记录（随机会话 UUID、启动时间、版本、渠道、架构、状态、诊断编号、已知时长、启动类型和等待首帧期间的启动耗时）。复用现有匿名安装身份，不新增设备标识。写入、发送和退出时复核授权。检测到撤回、渠道不符或记录损坏时丢弃，不在恢复授权后补发。没有再次启动、创建记录前退出、离线或磁盘故障均可能缺样。
 
-- `desktop_recovery_event` 在主窗口加载完成或重新显示 15 秒后检查 React 根节点，间隔 5 秒在同一路由复核。仅在前台、服务正常、根节点无可见子元素和可见文字（忽略隐藏的工具提示）且未挂载画布保存钩子时，走已有的保存保护请求重载，每个窗口最多一次。事件只表示尝试，`reason=blank_screen`、`action=reload`，不采集页面内容。撤销使用统计不关闭自愈。
+- `desktop_recovery_event` 在主窗口加载完成或重新显示 15 秒后检查 React 根节点，间隔 5 秒在同一路由复核。仅在前台、服务正常、文档加载完成且未挂载画布保存钩子时检查。如果根节点没有可见子元素和文字（忽略隐藏的工具提示），或只剩初始样式和静态启动画面，走已有的保存保护请求重载，每个窗口最多一次。事件只表示尝试，`reason=blank_screen`、`action=reload`，不采集页面内容。撤销使用统计不关闭自愈。
 
 ### 4.8 渲染长帧、桌面启动、内存与稳定性
 
@@ -423,7 +429,7 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
 `renderer_long_frame` 适用于 Web 与桌面渲染进程。以下四个 `desktop_*` 事件由稳定版主进程复用原生更新的 `OpenTvTracker`、授权和环境检查，都带 `platform`、`arch` 和 `surface=desktop`。开发版、候选版和自动化测试不发送这四个事件。无项目内容、路径、PID、堆快照或新增持久标识。
 
 - `renderer_long_frame` 在使用统计开启后观察 ≥50 ms 的长动画帧，批次内取最长一帧。字段为 `kind=loaf`、`duration_ms`、`blocking_ms`（毫秒取整，上限 60000）、`bundle`（耗时最长的脚本，限 index、CanvasPage、canvas-core、vendor-react、vendor-xyflow、vendor-three-core、vendor-ui、other）。不记录脚本 URL、哈希、函数名或代码。无 LoAF 时回退为 `kind=longtask`，只附耗时。与 SDK 自动汇总的 page_performance 分开分析，不相加。
-- 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`stall_reason` 为主进程与 sidecar 的 `event_loop_stall` 或渲染器的 `unresponsive`，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。新授权不回传跨越授权时刻的采样窗口。本地 watchdog 记录的 ts 为采样窗口起点，仅用于本机 IPC 授权检查，不附加到上报事件。基础诊断按同一频率向 Sentry 发送非致命异常，按 `fingerprint=[process_role, stall_reason]` 分组，不覆盖崩溃标记。使用统计独立发送同一角色和原因，无需 Sentry 收到事件。
+- 正式桌面渠道的 `desktop_stall` 按 `process_role=main|sidecar|renderer` 限频，`stall_reason` 为主进程与 sidecar 的 `event_loop_stall` 或渲染器的 `unresponsive`，`duration_ms` 上限 60000。主进程和 sidecar 每 30 秒检查一次事件循环延迟峰值（>2000 ms），渲染器取无响应对话框的 10000 ms 下限。系统唤醒后 30 秒内忽略。新授权不回传跨越授权时刻的采样窗口。本地 watchdog 记录的 ts 为采样窗口起点，仅用于本机 IPC 授权检查，不附加到上报事件。基础诊断在此基础上再应用下文的每日限额，向 Sentry 发送非致命异常，按 `fingerprint=[process_role, stall_reason]` 分组，不覆盖崩溃标记。使用统计独立发送同一角色和原因，无需 Sentry 收到事件。
 - 正式桌面渠道的 `desktop_sidecar_health` 用 `state=down|recovered` 表示首次就绪后的服务中断和恢复，连续重试不重复计算。滚动五分钟内最多记录五次中断及其恢复，`outages_5m` 为中断发生时的窗口计数，恢复事件沿用同一计数和采样决定，`flapping` 在三次及以上为 true。撤销使用统计清空计数。
 - `desktop_startup` 每个进程最多一次。以 Node 单调时钟原点为零，记录 `process_entry_ms`、`electron_ready_ms`、`sidecar_spawn_ms`、`sidecar_ready_ms`、`window_shown_ms`、`home_interactive_ms`，单位为毫秒。窗口创建即显示，服务与窗口的先后顺序可变。首页或画布挂载并经过两帧、元素可见时记录最后一项，作为可交互近似值。首个窗口加载后 30 秒内未观察到这两类页面时不计入。启动前已有 Chromium Preferences 时 `startup_type=warm`，否则为 `cold`，仅区分已有和新建配置，无法判断 OS 页缓存。
 - `desktop_memory_sample` 在主进程启动时以 5% 的概率抽样一次，整个进程沿用同一结果。未命中时不启动定时器、不加载采样模块。命中的进程在采样器初始化 30 秒后首次尝试。每次尝试结束后至少等待 60 秒，每个主进程每分钟最多上报一条。记录 `uptime_ms` 和以字节计的 `main_rss_bytes`、`renderer_rss_bytes`、`gpu_rss_bytes`、`utility_rss_bytes`、`sidecar_rss_bytes`。同类 Chromium 进程按工作集求和，缺失的项省略。遥测关闭或授权撤回后立即停采停报。主进程在加载模块前后和子进程 RSS 返回后复核授权，丢弃等待期间失去授权的样本。恢复授权后沿用原抽样结果，不补发。
@@ -462,6 +468,8 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
 | `context.attribution` | Tracert 标准上下文 | 结构化归因对象（含 `utm_*`、`od_utm_source`、`referring_domain`、`first_touch`、`session`） |
 
 ### 5.3 出站转化链接与 `entry_id` 闭环串联
+充值和升级按钮只接受通过当前环境域名校验的服务端地址。地址缺失或校验失败时，分别使用 `/cloud/dashboard?billing=recharge` 和 `/cloud/dashboard?billing=plan`，继续执行工作区校验。
+
 
 所有站内指向 OpenDesign Go / 官网套餐 / 订阅升级 / 积分充值的外链统一由 [`buildOpenDesignOutboundUrl`](../shared/tracking-config.ts) 与 [`AttributedOutboundLink`](../web/src/components/common/AttributedOutboundLink.tsx) 生成（**严禁在 `web/src` 中手写裸 `<a>` 链接**）：
 
@@ -496,6 +504,10 @@ Seedance 2.6 活动沿用本页的 `home_banner` 和 `home_campaign` 事件。�
 - `README.zh-CN.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_zh`
 - `README.ja.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ja`
 - `README.ko.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_ko`
+- `README.id.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_id`
+- `README.th.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_th`
+- `README.tr.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_tr`
+- `README.es.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=readme_es`
 - `install.md`：`https://go.open-design.ai/?utm_source=github&utm_medium=referral&utm_campaign=opentv&utm_content=install_md`
 
 ---
@@ -537,7 +549,9 @@ OPENTV_TRACERT_ENV=test npm run dev
 主进程在取得单实例锁后、创建窗口前启动 Crashpad。主进程、渲染器和 GPU 可生成本地转储，独立 Node sidecar 通过父子 IPC 发送异常摘要或退出状态。无法根据退出状态推断 sidecar 生成了原生转储。
 
 - 仅构建时读取公开的 `OPENTV_SENTRY_DSN`。无有效 HTTPS DSN、未打包、Test API、CI、自动化测试、环境强制禁用、损坏的配置、用户关闭基础诊断时均不发送。主进程与 Tracert 共用环境门禁，单独检查基础诊断授权。关闭时取消发送，清除该渠道的重试队列和匿名会话标识。
-- Sentry Envelope 使用 `opendesign-tv-desktop@版本号`，按 stable、candidate-test、candidate-prod 区分。异常仅含进程角色、固定原因、异常类型、已知构建文件名与行列、Debug ID、系统名称与数字版本、壳版本、架构、已就绪的活动 GPU 厂商和型号数字编号及数字驱动版本、诊断编号和最近 50 条结构化异常摘要。不附加用户身份、主机名、设备名称或内核自定义后缀。每次启动产生随机诊断编号。Release Health 使用随机安装标识和会话 UUID，系统关机或注销时同步保存结束时间，下次启动确认上次正常退出、崩溃或异常中断。仅有结束时间时上报会话时长（秒），避免把停机时间计入时长。每个渠道每分钟最多尝试发送 20 次，重启不会重置计数，离线保留最近 20 条，最多 7 天。它们独立于 Tracert 事件。
+- Sentry Envelope 使用 `opendesign-tv-desktop@版本号`，按 stable、candidate-test、candidate-prod 区分。异常仅含进程角色、固定原因、异常类型、已知构建文件名与行列、Debug ID、系统名称与数字版本、壳版本、架构、已就绪的活动 GPU 厂商和型号数字编号及数字驱动版本、诊断编号和最近 50 条结构化异常摘要。不附加用户身份、主机名、设备名称或内核自定义后缀。每次启动产生随机诊断编号。Release Health 使用随机安装标识和会话 UUID，系统关机或注销时同步保存结束时间，下次启动确认上次正常退出、崩溃或异常中断。仅有结束时间时上报会话时长（秒），避免把停机时间计入时长。每个渠道每分钟最多尝试发送 20 次，重启不会重置计数，离线保留最多 20 条、最多 7 天，队列满时优先淘汰普通错误，再淘汰整页错误，最后才淘汰最旧的会话或崩溃。它们独立于 Tracert 事件。
+- 每台设备的独立安装配置按渠道和 UTC 日去重。版本变更或换日时重新计算指纹与发送次数，保留累计抑制数。普通非致命错误取前 12 个不同指纹，含重放最多尝试 24 次。整页错误 `route_boundary` 独享 3 个指纹和 6 次尝试。指纹只取角色、原因、白名单异常类型和验证后栈位置的摘要。下一条获准入队的非致命事件以 `extra.suppressed_since_last_event` 携带累计抑制数。撤回授权清除记录。
+- 每次发送优先按入队顺序处理崩溃与会话，再处理整页和其他非致命错误。非致命事件遇 429 不重放该条，遇暂时失败保留该条，两者均暂停本轮其余非致命发送，进程内至少间隔一分钟再试。明确的任务取消、渲染器 API 401/402 和离线时参数有效的公共 CMS 请求网络失败仅留本地。普通 AbortError、本机服务失败和参数错误保留上报。以上规则不减少本地诊断、会话错误计数、致命事件及原生转储。
 - 仅配置 DSN 时，Crashpad 保持本地模式。原始内存可能包含项目、账号和密钥。启用原生上传前须完成隐私审批、用户告知和 Sentry 服务端内存清除与符号化保留设置，启用 Electron Symbol Server。只有单独设置构建变量 `OPENTV_SENTRY_NATIVE_REPORTS=1`，并在启动时读取到本机 `config.json` 顶层单独授权 `nativeCrashReportsEnabled: true` 及明确保存的 `settings.telemetryEnabled: true`、`settings.diagnosticsEnabled: true` 才会直传。普通设置和旧版授权均不能开启原始内存上传。关闭任一开关时清除原始内存授权，本次运行不再开启原生上传。
 - 桌面候选构建使用隐藏的 Web source map 和外置的壳与服务端 source map。构建后移出打包目录，按平台归档为 `desktop-symbols-*`，保留 14 天。正式版和测试版组装期间，只有发布标签通过 main 祖先校验且候选包的标签与提交均匹配、非演练且配置了 DSN、`SENTRY_ORG`、`SENTRY_PROJECT` 及机密 `SENTRY_AUTH_TOKEN` 时才使用经过 SHA-256 校验的固定版本 Sentry CLI 上传。符号归档不得加入发布资产。
 

@@ -12,6 +12,7 @@ export interface AccountLoginStatus {
   loginPending?: boolean;
   loginCreateFailed?: boolean;
   loginId?: string;
+  loginRemainingMs?: number;
   loginError?: LoginError;
   browserOpenFailed?: boolean;
   reauthRequired?: boolean;

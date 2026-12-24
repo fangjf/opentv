@@ -1,3 +1,5 @@
+import { ApiError, JobCancelledError } from '../api/job-poll.ts';
+import { offlineFetchFailed } from '../api/transport.ts';
 import { faultSummary } from '../../../shared/desktop-fault.ts';
 import { diagnostics, getHost } from '../host.ts';
 
@@ -50,6 +52,12 @@ function isChunkLoadError(err: unknown): boolean {
   return name === 'ChunkLoadError' || /dynamically imported module|loading chunk|preload/i.test(msg);
 }
 
+function expectedRejection(error: unknown) {
+  if (error instanceof ApiError) return error.status === 401 || error.status === 402;
+  if (error instanceof JobCancelledError) return true;
+  return offlineFetchFailed(error);
+}
+
 export function recordClientDiagnosticError(input: {
   kind: ClientDiagnosticErrorKind;
   error?: unknown;
@@ -81,7 +89,10 @@ export function recordClientDiagnosticError(input: {
     try {
       const host = getHost();
       if (host.surface === 'desktop' && host.available(diagnostics)) {
-        void host.invoke(diagnostics, 'error', { reason: input.kind, fault: routeFault ?? faultSummary(input.error) }).catch(() => {});
+        const summary = routeFault ?? faultSummary(input.error);
+        const fault = input.kind === 'unhandled_rejection' && expectedRejection(input.error)
+          ? { ...summary, localOnly: true } : summary;
+        void host.invoke(diagnostics, 'error', { reason: input.kind, fault }).catch(() => {});
       }
     } catch { /* The host may still be bootstrapping. */ }
   }

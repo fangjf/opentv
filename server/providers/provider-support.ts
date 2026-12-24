@@ -2,7 +2,7 @@ import { NodeValidationError } from '../../shared/node-validation.ts';
 import type { ProviderService, ResolveModelContext, VideoGenerationRequest } from './store.ts';
 import { syncDestination } from '../../shared/sync-lipsync.ts';
 import { modelMatchesMediaMode } from '../../shared/model-capabilities.ts';
-import type { CanvasNode, CanvasNodeData, ProviderConfig, ModelDescriptor, ModelModality } from '../../shared/types.ts';
+import type { CanvasNode, CanvasNodeData, ProviderConfig, ProviderEndpointExpectation, ModelDescriptor, ModelModality } from '../../shared/types.ts';
 import { compatibleCatalog } from '../../shared/compatible-capabilities.ts';
 import { compatibleVideoProtocol } from '../../shared/compatible-provider.ts';
 import { currentGeneration } from '../generation-tracking.ts';
@@ -42,7 +42,8 @@ export function checkProviderSupport(provider: ProviderConfig, modality: ModelMo
   if (trace && engine) trace.localEngine = engine;
   if (engine && !provider.enabled && modality === 'image' && !modelId) unavailableLocalImage(provider.id);
   const local = providerH3Model(provider, modelId);
-  const unsupported = provider.kind === 'local-video'
+  const unsupported = provider.kind === 'imagineart' ? modality === 'text' || modality === 'audio'
+    : provider.kind === 'local-video'
     ? modality === 'audio' || modality === 'text' ||
       (modality === 'image' && (engine === 'h3c' || engine === 'h3-ncnn')) ||
       Boolean(local && local.modality !== modality)
@@ -135,5 +136,38 @@ export function localFallback(provider: ProviderConfig, id: string, modality: Mo
     id, name: id, displayName: `${id} (Local · Free)`,
     providerId: provider.id, providerKind: 'local-video', modality,
     categories: ['local', 'free'], costTier: 'budget-10x', priceUsd: 0, priceLabel: 'Local · Free',
+  };
+}
+
+export function isConfigured(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function maskApiKey(key?: string): string | undefined {
+  const trimmed = key?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length <= 8) return `${trimmed.slice(0, 2)}***`;
+  return `${trimmed.slice(0, 6)}...${trimmed.slice(-4)}`;
+}
+
+export function endpointChanged(provider: ProviderConfig | undefined, input: ProviderEndpointExpectation): boolean {
+  return input.expectedKind !== undefined &&
+    (input.expectedKind !== provider?.kind || input.expectedBaseUrl !== provider?.baseUrl);
+}
+
+export function withDefaultKey(provider: ProviderConfig, fallback?: ProviderConfig): ProviderConfig {
+  if (provider.credentialError || provider.apiKey?.trim() || !fallback?.apiKey || provider.kind !== fallback.kind ||
+    (provider.baseUrl && provider.baseUrl.trim() !== fallback.baseUrl)) return provider;
+  return { ...provider, apiKey: fallback.apiKey };
+}
+
+export function sanitizeProviderForClient(provider: ProviderConfig): ProviderConfig {
+  const { apiKey, ...rest } = provider;
+  const hasApiKey = Boolean(apiKey?.trim());
+  const apiKeyPreview = maskApiKey(apiKey);
+  return {
+    ...rest,
+    hasApiKey,
+    ...(apiKeyPreview ? { apiKeyPreview } : {}),
   };
 }

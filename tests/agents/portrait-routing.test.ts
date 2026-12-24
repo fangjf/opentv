@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentRuntime } from '../../server/agents/runtime.ts';
+import { creationNames } from '../../server/projects/default-names.ts';
 import { buildTurnContext } from '../../server/agents/turn-context.ts';
 import type { McpDeps } from '../../server/mcp/tools.ts';
 import type { AgentSession, AssetRef, CanvasDocument, ModelDescriptor, ProjectMetadata } from '../../shared/types.ts';
@@ -35,6 +36,7 @@ function fixture() {
   const routingRequests: unknown[] = [];
   const deps = {
     projectStore: {
+      creationNames,
       getCanvas: async () => canvas, getProject: async () => project, resolveProjectRoot: async () => '.',
       async mutateCanvas(_id: string, _canvasId: string, mutate: (c: CanvasDocument) => { patch: Partial<CanvasDocument>; meta: unknown }) {
         const { patch, meta } = mutate(canvas);

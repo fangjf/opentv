@@ -6,11 +6,17 @@ const inputCodes = new Set(['media_input_missing', 'media_input_empty', 'media_i
   'video_ref_missing_image', 'video_i2v_missing_first_frame']);
 const engines = new Set<LocalVideoEngine>(['h3c', 'h3-ncnn', 'comfyui', 'freevideo', 'sglang', 'tela']);
 
-// Keep transport errors intact. Only the operation that failed can identify its resource.
-const failures = new WeakMap<Error, { source: LocalFailure; status?: number }>();
+// Keep HTTP error mapping independent of the lazy video preflight module.
+export abstract class LocalVideoRequestError extends Error {
+  abstract readonly code: string;
+}
 
-export function localFailure<T extends Error>(error: T, source: LocalFailure, status?: number): T {
-  failures.set(error, { source, status });
+// Keep transport errors intact. Only the operation that failed can identify its resource.
+type Missing = 'node' | 'model' | 'endpoint';
+const failures = new WeakMap<Error, { source: LocalFailure; status?: number; missing?: Missing }>();
+
+export function localFailure<T extends Error>(error: T, source: LocalFailure, status?: number, missing?: Missing): T {
+  failures.set(error, { source, status, missing });
   return error;
 }
 
@@ -33,6 +39,7 @@ export function localDiagnostics(engine: LocalVideoEngine | undefined, error: un
   return {
     ...(engine && engines.has(engine) ? { local_engine: engine } : {}),
     ...(failed ? { local_failure_source: detail?.source ?? source } : {}),
+    ...(failed && detail?.missing ? { local_missing_resource: detail.missing } : {}),
     ...(failed && detail?.status ? { http_status: detail.status } : {}),
   };
 }

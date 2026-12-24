@@ -13,7 +13,7 @@ import { installerKey } from './installer-key.ts';
 import { checkPublishedAssets, installerOnlyRelease, marker } from './published-assets.ts';
 import type { Release } from './github.ts';
 import { driverError, driverStep, requireUpgradeDriver } from './check-upgrade-driver.ts';
-import { checkSignedPackages, requireJobs, requireMainCI, releaseApi, type Api, type Job, type Run } from './evidence.ts';
+import { checkRerunArtifacts, checkSignedPackages, requireJobs, requireMainCI, releaseApi, type Api, type Job, type Run } from './evidence.ts';
 
 export function candidateCommit(run: Run, repo: string, id: string) {
   if (String(run.id) !== id || run.head_repository.full_name !== repo ||
@@ -130,6 +130,7 @@ if (import.meta.main) {
   if (sha !== env.GITHUB_SHA) throw new Error('Candidate commit does not match release tag');
   const { jobs } = JSON.parse(api(`actions/runs/${id}/jobs?per_page=100`));
   checkPublication(run, jobs, env.GITHUB_REF, dryRun, prerelease);
+  checkRerunArtifacts(run, api);
   requireTagRules(tag, repo, api);
   const baseline = dryRun ? undefined : checkReleaseEvidence(run, prerelease ? 'prerelease' : 'stable', api);
   if (tagCommit(tag, api) !== sha) throw new Error('Release tag moved');

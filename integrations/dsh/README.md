@@ -85,7 +85,9 @@ dsh plugin --profile web add /abs/path/to/opentv/integrations/dsh/dist/opentv-ds
         studioOrigin: http://127.0.0.1:41730
 ```
 
-内嵌 Studio 只允许来自 `http://127.0.0.1` 或 `http://localhost` 的 DSH 工作台，端口默认为 `3085`。如需复用已运行的 Studio 并自定义端口，请在启动 Studio 和 DSH 时设置相同的 `OPENTV_DSH_PORT`。
+内嵌 Studio 允许来自 `http://127.0.0.1` 或 `http://localhost` 的 DSH Web 工作台，端口默认为 `3085`。自定义端口时，请在启动 Studio 和 DSH 时设置相同的 `OPENTV_DSH_PORT`。
+
+DSH 桌面版使用 `dsh-app://app`。如果插件复用单独启动的 Studio，而该进程没有设置 `OPENTV_HOST=dsh`，即使端口一致，桌面面板也会被浏览器的内容安全策略拦截。请设置 `OPENTV_HOST=dsh` 后重启该 Studio，或停止它并让插件启动 Studio。OpenTV 桌面应用（`OPENTV_DESKTOP_APP=1`）不允许该来源。
 
 安装后访问 `http://127.0.0.1:3085/opentv-dsh/status` 即可检查 OpenTV 服务健康状态与已挂载的 `mcp__opentv__*` 工具数量。
 

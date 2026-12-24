@@ -9,6 +9,23 @@ import type { TurnGuard } from './turn-guard.ts';
 import type { CanvasNode } from '../../shared/types.ts';
 import type { ProjectStore } from '../projects/store.ts';
 
+export class SessionCanvasMismatchError extends Error {
+  readonly code = 'session_canvas_mismatch';
+  readonly sessionId: string;
+  readonly sessionCanvasId: string;
+  readonly requestedCanvasId: string;
+
+  constructor(sessionId: string, sessionCanvasId: string, requestedCanvasId: string) {
+    super(
+      `Agent session ${sessionId} is bound to canvas ${sessionCanvasId} and cannot run against canvas ${requestedCanvasId}`,
+    );
+    this.name = 'SessionCanvasMismatchError';
+    this.sessionId = sessionId;
+    this.sessionCanvasId = sessionCanvasId;
+    this.requestedCanvasId = requestedCanvasId;
+  }
+}
+
 export class AgentImportError extends Error {}
 
 const guidance = '请把普通素材拖进对话，或在当前消息里用引号写出文件的完整路径。不能导入敏感文件。';

@@ -1,12 +1,12 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { resolveTrackingBillingRoute, toTrackingWorkId } from '../shared/tracking-config.ts';
 import type { OpenTvTracker } from './tracking.ts';
 import { platformTaskCode } from './failure-diagnostics.ts';
 import type { GenerationFinished, GenerationStage } from './tracking-inputs.ts';
 
-type Start = Pick<GenerationFinished, 'workId' | 'chatId' | 'turnId' | 'nodeType' | 'caller' | 'runScope' | 'ctx'> & { scultaAction?: 'build' | 'render' };
-type Result = Pick<GenerationFinished, 'model' | 'modelProvider' | 'attemptNo' | 'estimatedCostUsd' | 'outcome' | 'error'>;
+type Start = Pick<GenerationFinished, 'workId' | 'chatId' | 'turnId' | 'nodeType' | 'caller' | 'runScope' | 'ctx'> & { canvasId?: string; nodeId?: string; scultaAction?: 'build' | 'render' };
+type Result = Pick<GenerationFinished, 'requestedCount' | 'succeededCount' | 'model' | 'modelProvider' | 'attemptNo' | 'estimatedCostUsd' | 'outcome' | 'error'>;
 type Step = NonNullable<GenerationFinished['failureStage']>;
 
 // Concurrent reference uploads may be reading and uploading at the same time.
@@ -157,8 +157,11 @@ export class GenerationTrace {
     // A catalog miss also returns 0. Only count zero for known free/local work or an explicit charge.
     const unpriced = cost === 0 && model && this.actualCost === undefined &&
       billingRoute !== 'local' && !model.startsWith('local:');
+    const { canvasId, nodeId, ...input } = this.input;
+    const nodeDigest = nodeId && canvasId
+      ? createHash('sha256').update(JSON.stringify([input.workId, canvasId, nodeId])).digest('hex') : undefined;
     this.tracker.trackGenerationFinished({
-      ...this.input, ...result, videoFrames: this.videoFrames, upstreamErrorCode: this.upstreamErrorCode,
+      ...input, ...result, nodeDigest, videoFrames: this.videoFrames, upstreamErrorCode: this.upstreamErrorCode,
       failureStage: (result.error instanceof Error && this.errors.get(result.error)) || this.step || this.stage,
       scultaStage: this.input.scultaAction && (this.stage === 'save' ? 'save' : this.input.scultaAction),
       localEngine: this.localEngine, model, modelProvider, providerKind: this.providerKind, generationId: this.id,

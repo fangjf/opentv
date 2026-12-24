@@ -12,6 +12,21 @@ export function hasConnectionContent(data: CanvasNodeData): boolean {
   return Boolean(camera?.lastCapturePath);
 }
 
+// A new visual edge lets a standalone copy follow its new chain. Edges
+// inherited on paste must not make detached shots follow unrelated clips.
+export function reconnectScriptShots(nodes: CanvasNode[], source: CanvasNode, target: CanvasNode): CanvasNode[] {
+  if (target.type !== 'image' && target.type !== 'video') return nodes;
+  const shots = source.data.scriptShots;
+  if (!shots?.some(shot => shot.visualBindingDetached)) return nodes;
+  const scriptShots = shots.map(shot => {
+    if (!shot.visualBindingDetached) return shot;
+    const copy = { ...shot };
+    delete copy.visualBindingDetached;
+    return copy;
+  });
+  return nodes.map(node => node.id === source.id ? { ...node, data: { ...node.data, scriptShots } } : node);
+}
+
 // A new empty source can still displace a populated one on a single-input port.
 export function markConnectionChanges(
   before: CanvasDocument, nodes: CanvasNode[], edges: CanvasEdge[], reason: string, now: string,

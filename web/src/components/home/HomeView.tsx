@@ -525,11 +525,6 @@ export function HomeView() {
       ...(filesToUpload.length > 0 ? { attachment_count: filesToUpload.length } : {}),
       ...(safeModel ? { model_id: safeModel } : {}),
     });
-    const effectivePrompt =
-      trimmedPrompt ||
-      (isZh
-        ? `请查看并处理我上传的文件（${filesToUpload.map((f) => f.name).join('、')}）。`
-        : `Please inspect and work with my attached file(s): ${filesToUpload.map((f) => f.name).join(', ')}.`);
     const activeMentions = mentions.length > 0 ? mentions : undefined;
     const explicitSettings =
       lastAgentSelection && lastAgentSelection.agentId === selectedAgentId
@@ -543,10 +538,6 @@ export function HomeView() {
     const effectivePermissionMode =
       localPermissionMode ?? userSettings.permissionMode ?? 'auto';
     const effectiveReasoning = selectedReasoning ?? userSettings.defaultAgent?.reasoning;
-    const options = {
-      permissionMode: effectivePermissionMode,
-      reasoning: effectiveReasoning,
-    };
     if (needsProviderSetupForAgent(selectedAgentId, accountStatus, providers, bootstrapped)) {
       useAppStore.setState({
         modal: {
@@ -555,7 +546,7 @@ export function HomeView() {
             kind: 'home-launch',
             draftId,
             draft: {
-              content: effectivePrompt,
+              content: trimmedPrompt,
               mode: executionMode,
               permissionMode: effectivePermissionMode,
               reasoning: effectiveReasoning,
@@ -573,6 +564,8 @@ export function HomeView() {
             onAccepted: () => {
               setPrompt('');
               draftTracking.reset(scope);
+              setMentions([]);
+              clearStagedFiles();
             },
           },
         },
@@ -597,8 +590,8 @@ export function HomeView() {
         name: shortTitle || (isZh ? 'AI 创作项目' : 'AI Studio Project'),
         kind: 'short-drama',
         aspectRatio,
-        description: effectivePrompt,
-        initialPrompt: effectivePrompt,
+        description: trimmedPrompt,
+        initialPrompt: trimmedPrompt,
         draftId,
         initialFiles: filesToUpload.length ? filesToUpload : undefined,
         launchAgent: true,

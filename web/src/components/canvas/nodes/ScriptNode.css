@@ -1,0 +1,67 @@
+button.otv-shot-mini {
+  width: 100%;
+  height: auto;
+  align-items: stretch;
+  text-align: left;
+  font-size: var(--od-text-xs);
+  font-weight: 400;
+  padding: var(--od-space-6) var(--od-space-8);
+  border-radius: var(--otv-radius-xs);
+  background: var(--otv-inset);
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-2);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.otv-shot-header {
+  display: flex;
+  align-items: center;
+  gap: var(--od-space-6);
+}
+
+.otv-shot-header strong {
+  flex: 1;
+}
+
+.otv-shot-header strong,
+.otv-shot-mini > span:not(.otv-shot-header) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.otv-modal.otv-confirm-dialog.otv-shot-dialog {
+  max-width: 480px;
+}
+
+.otv-shot-dialog .otv-modal-body {
+  padding-top: var(--od-space-12);
+  font-size: var(--od-text-sm);
+}
+
+.otv-shot-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--od-space-4);
+  min-width: 0;
+}
+
+.otv-shot-dialog summary {
+  cursor: pointer;
+  color: var(--otv-text-2);
+}
+
+.otv-shot-dialog p {
+  white-space: pre-wrap;
+  max-height: 7em;
+  overflow-y: auto;
+}
+
+.otv-shot-specs {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: var(--od-space-12);
+  align-items: end;
+}

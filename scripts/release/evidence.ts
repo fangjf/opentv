@@ -58,3 +58,23 @@ export function requireMainCI(repo: string, sha: string, api: Api) {
     throw new Error(`OpenTV checks must pass on ${sha}`);
   }
 }
+
+// A partial rerun legitimately mixes attempts. Artifact names must still be
+// unambiguous and all retained files must come from this run and commit.
+export function checkRerunArtifacts(run: Run, api: Api) {
+  if (run.run_attempt === 1) return;
+  if (!Number.isSafeInteger(run.run_attempt) || (run.run_attempt ?? 0) < 2) throw new Error('Invalid candidate attempt');
+  type Artifact = { name: string; expired: boolean; workflow_run: { id: number; head_sha: string } };
+  const { artifacts, total_count }: { artifacts: Artifact[]; total_count: number } =
+    JSON.parse(api(`actions/runs/${run.id}/artifacts?per_page=100`));
+  if (!artifacts.length || artifacts.length !== total_count) throw new Error('Incomplete candidate artifact list');
+  const seen = new Set<string>();
+  for (const file of artifacts) {
+    if (file.expired) continue;
+    if (seen.has(file.name) || file.workflow_run?.id !== run.id || file.workflow_run.head_sha !== run.head_sha) {
+      throw new Error('Ambiguous candidate artifact or mismatched commit');
+    }
+    seen.add(file.name);
+  }
+  if (!seen.size) throw new Error('All candidate artifacts have expired');
+}

@@ -296,9 +296,7 @@ function resolveRuntime(options: OpenTvTrackerOptions): ResolvedTrackerRuntime {
     return disabled(devDisabled ? 'dev_mode' : 'unconfigured');
   }
 
-  // An injected env without profile paths must not consult the host's Vela config.
-  const checkProfile = options.env === undefined || env.AMR_HOME?.trim() || env.HOME?.trim() || env.USERPROFILE?.trim();
-  if (!bundled && environment === 'prod' && checkProfile && sourcePlatform(env) !== 'prod') return disabled('dev_mode');
+  if (!bundled && environment === 'prod' && sourcePlatform(env, options.env === undefined) !== 'prod') return disabled('dev_mode');
   return {
     spmA,
     browserEndpoint,
@@ -830,7 +828,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
       caller: input.caller ?? 'ui',
     }, input.ctx);
     let finished = false;
-    return (result: Pick<ExportFinished, 'outcome' | 'error' | 'clipCount' | 'hasSubtitles'>) => {
+    return (result: Pick<ExportFinished, 'outcome' | 'error' | 'clipCount' | 'hasSubtitles' | 'assetReadFailed'>) => {
       if (finished) return;
       finished = true;
       this.trackExportFinished({ ...input, ...result, durationMs: Date.now() - started }, exportId);
@@ -852,7 +850,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         ...(input.clipCount !== undefined ? { clip_count: input.clipCount } : {}),
         ...(input.hasSubtitles !== undefined ? { has_subtitles: input.hasSubtitles } : {}),
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: input.assetReadFailed ? 'asset_read' : classifyTrackingError(input.error) }
           : {}),
       },
       input.ctx,

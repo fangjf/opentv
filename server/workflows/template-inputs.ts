@@ -12,6 +12,11 @@ import { templateMediaSource } from '../projects/asset-paths.ts';
 import { resolveInputAsset, type ProjectAccess } from '../projects/source-access.ts';
 import type { ProjectStore } from '../projects/store.ts';
 
+export function templateImageCachePath(ref: { url: string; relativePath: string }) {
+  const hash = createHash('sha256').update(ref.url).digest('hex');
+  return `assets/template-${hash}.${ref.relativePath.split('.').pop()}`;
+}
+
 // Resolve only consumed outputs on an execution snapshot. The original graph
 // keeps its external URLs; a second consumer can reuse the verified local file.
 export async function localizeTemplateInputs(
@@ -43,8 +48,7 @@ export async function localizeTemplateInputs(
         outputAssets[i] = { ...ref, relativePath: templateSource.cachePath };
         continue;
       }
-      const hash = createHash('sha256').update(ref.url).digest('hex');
-      const relativePath = `assets/template-${hash}.${ref.relativePath.split('.').pop()}`;
+      const relativePath = templateImageCachePath(ref);
       const file = await resolveInputAsset(store, project.id, relativePath, access);
       if (!existsSync(file)) {
         const temporary = file + '.' + randomUUID();

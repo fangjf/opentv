@@ -1,3 +1,5 @@
+import shotNames from '@shared/shot-names.json';
+import { formatProgress, progressKey } from '@/i18n/job-progress';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { InlineVideo } from '@/components/common/InlineVideo';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
@@ -33,7 +35,7 @@ import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
 import { isInputImageRejection } from '@shared/content-policy';
 import { inputImageNotice } from '../../i18n/content-policy';
-import { humanizeVideoDownloadErrorForAdaptation, isContentSafetyError } from '../../utils/errorDisplay';
+import { imagineArtFailure, formatUserError, adaptationMediaError, isContentSafetyError } from '../../utils/errorDisplay';
 import { videoOrders } from '../../i18n/video-orders';
 import { ProductionSettings, useProductionModels } from './ProductionSettings';
 import { isNodeDone, nodePrimaryAssetUrl, ShotOrderChoice, shotRecoveries, switchedOrderError, switchedShotOrder, type ShotRecovery } from './ShotOrderChoice';
@@ -56,9 +58,10 @@ const issueKind = { picture: '画面', motion: '动作', sound: '声音', story:
 const isNodeContentSafety = (text: string) => isContentSafetyError(text) || /safety|风控|违规/i.test(text);
 export function humanizeNodeError(raw?: string): string {
   if (!raw) return '这一镜生成未成功，可直接点下方按钮重试。';
+  if (imagineArtFailure(raw)) return formatUserError(raw, useAppStore.getState().locale);
   if (isInputImageRejection(raw)) return inputImageNotice[useAppStore.getState().locale];
-  const downloadError = humanizeVideoDownloadErrorForAdaptation(raw);
-  if (downloadError) return downloadError;
+  const mediaError = adaptationMediaError(raw, useAppStore.getState().locale);
+  if (mediaError) return mediaError;
   const sanitized = sanitizeUserErrorMessage(raw, true);
   if (sanitized && sanitized !== raw) return sanitized;
   const lower = raw.toLowerCase();
@@ -94,7 +97,6 @@ export function humanizeNodeError(raw?: string): string {
   }
   return `生成失败：${raw.slice(0, 90)}`;
 }
-
 function submissionError(err: unknown) {
   if (err instanceof ProductionAccountError) return err.message;
   const switched = switchedOrderError(err);
@@ -110,12 +112,11 @@ export function AdaptProductionStage({
   analysisId, workflow, liveCast = false,
   onSettings,
   copiedBrief,
-  onOpenCanvas,
-  onOpenStoryboard,
-  onOpenDraft,
+  onOpenCanvas, onOpenStoryboard, onOpenDraft,
   onCopyBrief,
   onAdaptAgain,
 }: AdaptProductionStageProps) {
+  const locale = useAppStore(s => s.locale);
   const catalog = useProductionModels();
   const t = useI18n().remake.studio;
   const pushToast = useAppStore((s) => s.pushToast);
@@ -187,13 +188,12 @@ export function AdaptProductionStage({
         setServerRunning(hasActiveJob);
         setBatchId(activeJobs.find(j => j.kind === 'workflow')?.id);
         const nodeJobs = activeJobs.filter(j => j.kind === 'node' && j.nodeId);
-        const detail = nodeJobs.find(j =>
-          /^(视频已生成，正在(?:重新)?下载|会员权益服务暂时不可用，正在重试|正在核对上一段)/.test(j.message ?? '')) ??
-          nodeJobs.find(j => /^云端(?:排队|生成|处理)中（已等待/.test(j.message ?? ''));
+        const detail = nodeJobs.find(j => ['downloadVideo', 'retryVideo', 'retryImage', 'checkFrame'].includes(progressKey(j.message) ?? '')) ??
+          nodeJobs.find(j => progressKey(j.message)?.startsWith('cloud'));
         const progressNode = detail && next.nodes.find(n => n.id === detail.nodeId);
-        setNodeProgress(progressNode ? progressNode.data.label + ' · ' + detail?.message : undefined);
-        const reviewingFilm = activeJobs.some(j => /正在(?:审片|核对成片|回看成片)/.test(j.message ?? ''));
-        const reviewingFrames = activeJobs.some(j => j.kind === 'workflow' && j.message?.startsWith('正在核对相邻首帧'));
+        setNodeProgress(progressNode ? progressNode.data.label + ' · ' + formatProgress(detail?.message ?? '', useAppStore.getState().locale) : undefined);
+        const reviewingFilm = activeJobs.some(j => ['film', 'reviewRetake'].includes(progressKey(j.message) ?? '') || /正在(?:审片|核对成片|回看成片)/.test(j.message ?? ''));
+        const reviewingFrames = activeJobs.some(j => j.kind === 'workflow' && progressKey(j.message) === 'frames');
         setReviewing(reviewingFilm ? 'film' : reviewingFrames ? 'frames' : undefined);
       }
       return { canvas: next, hasActiveJob };
@@ -332,7 +332,7 @@ export function AdaptProductionStage({
     setSavingSettings(true);
     try {
       const latest = await api.getCanvas(workflow.projectId, workflow.canvasId);
-      configureProduction(latest, workflow, next, catalog.videoModel.find(m => m.id === next.videoModel));
+      configureProduction(latest, workflow, next, catalog.videoModel.find(m => m.id === next.videoModel), shotNames[locale].voiceover);
       const saved = await api.saveCanvas(workflow.projectId, latest);
       if (mountedRef.current) {
         setStageError(null);
@@ -476,7 +476,7 @@ export function AdaptProductionStage({
     try {
       if (!canvas?.revision) throw new Error('请等待画布加载完成。');
       const accountScope = await resolveScope();
-      const res = await api.runWorkflow(workflow.projectId, workflow.canvasId, { nodeIds }, canvas.revision, accountScope);
+      const res = await api.runWorkflow(workflow.projectId, workflow.canvasId, { nodeIds }, canvas.revision, accountScope, undefined, undefined, locale);
       if (mountedRef.current && res.canvas) setCanvas(res.canvas);
       await refreshCanvas();
     } catch (err) {
@@ -559,7 +559,7 @@ export function AdaptProductionStage({
     try {
       if (!canvas?.revision) throw new Error('请等待画布加载完成。');
       const accountScope = await resolveScope();
-      const res = await api.runNode(workflow.projectId, workflow.canvasId, editorNode.id, undefined, canvas.revision, accountScope);
+      const res = await api.runNode(workflow.projectId, workflow.canvasId, editorNode.id, undefined, canvas.revision, accountScope, undefined, undefined, undefined, locale);
       if (mountedRef.current && res.canvas) setCanvas(res.canvas);
       else await refreshCanvas();
     } catch (err) {
@@ -607,7 +607,7 @@ export function AdaptProductionStage({
         expectedRevision = saved.revision;
         if (mountedRef.current) setCanvas(saved);
       }
-      const res = await api.runNode(workflow.projectId, workflow.canvasId, nodeId, overrides, expectedRevision, accountScope, undefined, undefined, confirmedVideoOrderId);
+      const res = await api.runNode(workflow.projectId, workflow.canvasId, nodeId, overrides, expectedRevision, accountScope, undefined, undefined, confirmedVideoOrderId, locale);
       if (mountedRef.current && res.canvas) setCanvas(res.canvas);
       else await refreshCanvas();
     } catch (err) {
@@ -1124,22 +1124,22 @@ export function AdaptProductionStage({
             const waiting = held || redrawn;
             const editKey = num + '/' + review?.frameId + '/' + review?.key;
             const correction = frameEdits[editKey] ?? review?.correction ?? '';
+            const status = (key: string) => formatProgress('progress.' + key, locale);
             const statusText = original || checkingOrder
-              ? (original?.pending || checkingOrder ? '订单待确认' : '待取回') + (vidUrl ? ' · 显示上次视频' : '')
-              : queued ? (queued.choice === 'redraw' ? '已排队重画' : '已排队拍摄')
-              : policyHold ? '需要调整' : held ? '首帧待确认' : redrawn ? '已重画 · 待复核'
+              ? (original?.pending || checkingOrder ? status('orderCheck') : status('retrieve')) + (vidUrl ? ' · ' + status('previous') : '')
+              : queued ? (queued.choice === 'redraw' ? status('redrawQueue') : status('shootQueue'))
+              : policyHold ? status('adjust') : held ? status('frameCheck') : redrawn ? status('redrawn')
               : vidRunning
-                ? '生成视频中…'
+                ? status('shotVideo')
                 : imgRunning
-                  ? '绘制首帧中…'
+                  ? status('shotFrame')
                   : ttsRunning
-                    ? '配音中…'
-                    : errNode?.data.errorMessage?.includes('上游节点未完成') ? '等待素材' : errNode
-                      ? vidUrl ? '重拍失败 · 显示上次视频' : '生成失败'
-                      : vidUrl ? '视频已完成' : imgUrl
-                        ? '首帧已出 · 待拍视频'
-                        : '待生成';
-
+                    ? status('shotVoice')
+                    : errNode?.data.errorMessage?.includes('上游节点未完成') ? status('waitingAssets') : errNode
+                      ? vidUrl ? status('retakeError') : status('generationError')
+                      : vidUrl ? status('videoReady') : imgUrl
+                        ? status('frameReady')
+                        : status('pendingShot');
             const currentVideoModel = vidNode?.data.model ?? '';
             const clipSec = vidNode?.data.outputAssets?.[0]?.durationSec;
             const displaySec = clipSec ? Math.round(clipSec * 10) / 10 : vidNode?.data.durationSec ?? shot.durationSec;

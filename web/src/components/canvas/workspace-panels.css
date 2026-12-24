@@ -1071,17 +1071,6 @@
   pointer-events: auto;
 }
 
-.otv-shot-mini {
-  padding: var(--od-space-6) var(--od-space-8);
-  border-radius: var(--otv-radius-xs);
-  background: var(--otv-inset);
-  display: flex;
-  flex-direction: column;
-  gap: var(--od-space-2);
-  flex-shrink: 0;
-  min-width: 0;
-}
-
 /* ==================== Floating Node Param Dock ==================== */
 .otv-param-dock-wrap {
   position: absolute;

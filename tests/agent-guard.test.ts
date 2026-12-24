@@ -1,3 +1,5 @@
+import { turnLanguage } from '../server/agents/turn-language.ts';
+import { creationCases, mockSystemLanguage } from './helpers/creation-locales.ts';
 import { answerAppConfirmation } from './helpers/app-confirmation.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import assert from 'node:assert/strict';
@@ -1324,3 +1326,91 @@ test('all selectable CLI adapters carry structured user data and a scoped MCP en
     } else assert.ok(cli.args.at(-1)?.includes(turn));
   }
 });
+
+test('native fallback creation tools use the active turn locale', async t => {
+  const { server, providers, send, store, projectId, canvasId, session } = await fixture(t);
+  const runtime = server.agentRuntime;
+  t.mock.method(providers, 'generateText', async (request: TextGenerationRequest) => {
+    if (request.responseFormat) return { modelId: 'test', content: JSON.stringify({
+      entities: [{ name: 'Kai', kind: 'character' }], shots: [{ scene: 'Rain' }],
+    }) };
+    await runtime.executeNativeTool(session, 'add_node', { type: 'director', prompt: 'Rain' });
+    await runtime.executeNativeTool(session, 'extract_entities', { text: 'Kai', createCharacterNodes: true });
+    for (const id of ['single', 'batch']) {
+      await store.addNode(projectId, canvasId, { id, type: 'script', data: { prompt: 'Rain' } });
+    }
+    await runtime.executeNativeTool(session, 'run_node', { nodeId: 'single' });
+    await runtime.executeNativeTool(session, 'run_workflow', { nodeIds: ['batch'] });
+    return { modelId: 'test', content: 'ok' };
+  });
+  const response = await send({ content: 'Add a director and character views', locale: 'ja-JP', selectedNodeIds: [] });
+  assert.equal(response.status, 200);
+  const { nodes } = await store.getCanvas(projectId, canvasId);
+  assert.deepEqual(nodes.slice(2, 4).map(n => n.data.label), ['AI監督', 'キャラクター三面図 · Kai']);
+  assert.deepEqual(nodes.slice(4).map(n => n.data.scriptShots?.[0].title), ['カット 1', 'カット 1']);
+});
+
+for (const { id, preference, system, locale, director, shot, views } of creationCases) {
+  test('scoped CLI Agent MCP prefers the turn over the request header ' + id, async t => {
+    mockSystemLanguage(t, system);
+    const { server, providers, send, projectId, canvasId, store } = await fixture(t);
+    if (preference) await providers.updateUserSettings({ locale: preference });
+    const runtime = server.agentRuntime;
+    const session = await runtime.createSession(projectId, { agentId: 'codex', canvasId });
+    const cli = runtime as unknown as { runLocalCliTurn: typeof runtime['runLocalCliTurn'] };
+    let result;
+    t.mock.method(cli, 'runLocalCliTurn', async (...args: Parameters<typeof cli.runLocalCliTurn>) => {
+      const url = new URL(args[4]);
+      const response = await server.app.request(url.pathname + url.search, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'accept-language': 'ja-JP' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+          params: { name: 'opentv_add_node', arguments: { projectId, canvasId, type: 'director' } } }),
+      });
+      result = await response.json();
+    });
+    assert.equal((await send({ content: 'Add a director', locale, selectedNodeIds: [] }, session.id)).status, 200);
+    assert.equal((await store.getCanvas(projectId, canvasId)).nodes.at(-1)?.data.label, director, JSON.stringify(result));
+  });
+
+  test('native creation tools ' + id, async t => {
+    mockSystemLanguage(t, system);
+    const { server, providers, send, store, projectId, canvasId, session } = await templateFixture(t);
+    if (preference) await providers.updateUserSettings({ locale: preference });
+    const call = (tool: string, args: Record<string, unknown>) => server.agentRuntime.executeNativeTool(session, tool, args);
+    let templateId = '';
+    t.mock.method(providers, 'generateText', async (request: TextGenerationRequest) => {
+      if (request.responseFormat) return { modelId: 'test', content: JSON.stringify({
+        entities: [{ name: 'Kai', kind: 'character' }], shots: [{ scene: 'Rain' }],
+      }) };
+      await call('create_canvas_node', { type: 'director' });
+      await call('create_canvas_node', { type: 'director', title: 'Night train' });
+      await call('add_node', { type: 'director' });
+      await call('extract_entities', { text: 'Kai', createCharacterNodes: true });
+      for (const id of ['single', 'batch']) {
+        await store.addNode(projectId, canvasId, { id, type: 'script', data: { prompt: 'Rain' } });
+      }
+      await call('run_node', { nodeId: 'single' });
+      await call('run_workflow', { nodeIds: ['batch'] });
+      await call('batch_build_workflow', { nodes: [{ type: 'director' }, { type: 'director', label: 'Night train' }] });
+      await call('create_story_entity', { kind: 'prop', name: '', description: 'Train' });
+      const created = await call('instantiate_template', { templateId: 'tpl-short-drama-9x16' }) as { canvasId: string };
+      templateId = created.canvasId;
+      return { modelId: 'test', content: 'ok' };
+    });
+    assert.equal((await send({ selectedNodeIds: [] })).status, 200);
+    const { nodes } = await store.getCanvas(projectId, canvasId);
+    await t.test('create_canvas_node', () => assert.deepEqual(nodes.slice(2, 4).map(n => n.data.label), [director, 'Night train']));
+    await t.test('add_node', () => assert.equal(nodes[4].data.label, director));
+    await t.test('extract_entities', () => assert.equal(nodes[5].data.label, views + ' · Kai'));
+    await t.test('run_node', () => assert.equal(nodes[6].data.scriptShots?.[0].title, shot + ' 1'));
+    await t.test('run_workflow', () => assert.equal(nodes[7].data.scriptShots?.[0].title, shot + ' 1'));
+    await t.test('batch_build_workflow', () => assert.deepEqual(nodes.slice(8).map(n => n.data.label), [director, 'Night train']));
+    await t.test('create_story_entity', async () => {
+      assert.equal((await store.getProject(projectId)).entities?.at(-1)?.name, turnLanguage(locale).copy.untitled);
+    });
+    await t.test('instantiate_template', async () => {
+      const graph = await store.getCanvas(projectId, templateId);
+      assert.equal(graph.nodes.find(n => n.type === 'director')?.data.label, director);
+    });
+  });
+}

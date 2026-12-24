@@ -50,7 +50,7 @@ export interface AttributedOutboundLinkProps<A extends UiClickArea = UiClickArea
 
 export function AttributedOutboundLink<A extends UiClickArea>({
   targetKind: requestedTarget,
-  billingUrl,
+  billingUrl: override,
   onOpenExternal,
   hookId,
   entryId: controlledEntryId,
@@ -74,8 +74,9 @@ export function AttributedOutboundLink<A extends UiClickArea>({
 }: AttributedOutboundLinkProps<A>) {
   const locale = useAppStore((s) => s.locale);
   const guest = useAppStore(s => s.standalone && s.accountStatus?.signedIn === false && !s.accountStatus.reauthRequired && !s.sessionExpired);
+  const billingUrl = safeRechargeUrl(override, '') || undefined;
   const dashboard = (requestedTarget === 'billing_plan' || requestedTarget === 'billing_recharge') &&
-    (!billingUrl || isBillingDashboard(new URL(safeRechargeUrl(billingUrl))));
+    (!billingUrl || isBillingDashboard(new URL(billingUrl)));
   const targetKind = guest && dashboard ? 'pricing' : requestedTarget;
   const billingAccount = useAppStore(s =>
     s.accountStatus?.signedIn && !s.sessionExpired && !s.accountStatus.workspaceConfirmationRequired

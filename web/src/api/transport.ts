@@ -1,3 +1,4 @@
+import { OPENTV_PRISM_PUBLIC_ORIGIN } from '../../../shared/prism-templates.ts';
 import { BRAND } from '../../../shared/brand.ts';
 import { productApiPrefix, type AuthFailure, type SessionAccount } from '@opendesignai/contracts';
 import { shellFetch, type ShellSdk } from '@opendesignai/shell-sdk';
@@ -92,11 +93,27 @@ async function reportFailure(host: HostedApi, failure: AuthFailure): Promise<voi
 
 declare const __OPENTV_MOUNTED__: boolean;
 const mountedBuild = typeof __OPENTV_MOUNTED__ !== 'undefined' && __OPENTV_MOUNTED__;
+const offlineFailures = new WeakSet<Error>();
+export function offlineFetchFailed(error: unknown) {
+  return error instanceof Error && offlineFailures.has(error);
+}
+
 const standaloneFetch = (url: string, init?: RequestInit) => fetch(url, init);
 
-// Public CMS files live outside both API prefixes and must never use the shell session.
-export function fetchPublicJson(url: string, signal: AbortSignal) {
-  return standaloneFetch(url, { credentials: 'omit', redirect: 'error', cache: 'no-store', signal });
+// Only the public CMS is external. A failed sidecar fetch still matters offline.
+export async function fetchPublicJson(url: string, signal: AbortSignal) {
+  const init: RequestInit = { credentials: 'omit', redirect: 'error', cache: 'no-store', signal };
+  try {
+    return await standaloneFetch(url, init);
+  } catch (error) {
+    if (error instanceof TypeError && globalThis.navigator?.onLine === false && !signal?.aborted) {
+      // Fetch also rejects invalid arguments with TypeError. Preserve the original rejection.
+      let request: Request;
+      try { request = new Request(url, init); } catch { throw error; }
+      if (new URL(request.url).origin === OPENTV_PRISM_PUBLIC_ORIGIN) offlineFailures.add(error);
+    }
+    throw error;
+  }
 }
 
 let pendingProxy: Promise<void> | undefined;

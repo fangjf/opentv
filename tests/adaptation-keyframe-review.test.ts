@@ -16,12 +16,12 @@ const hold = JSON.stringify({ cuts: [{
   correction: '沿用原有服装和红帽',
 }] });
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, batches = false) {
   const { ffmpeg } = await resolveMediaBinaries();
   if (!ffmpeg) return t.skip('requires FFmpeg');
   const dir = await mkdtemp(path.join(tmpdir(), 'otv-keyframes-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const store = new ProjectStore(dir);
+  const store = new ProjectStore(dir, {}, { OPENTV_MEDIA_BATCHES: batches ? "1" : "0" });
   const { project, canvas } = await store.createProject({
     name: 'test', tags: ['adaptation'], adaptationMeta: { sourceAnalysisId: 'test', sourceTitle: 'test', runId: 'test' },
   });
@@ -129,4 +129,40 @@ test('review eligibility, scoped retakes, malformed verdicts, cancellation and c
   control.abort();
   await assert.rejects(check(hold), /aborted/i);
   assert.equal(requests, 4);
+});
+
+test('a held batch with a previous job does not warn about a repeat charge', async t => {
+  const f = await fixture(t);
+  if (!f) return;
+  const { graph, store, projectId, videos } = f;
+  await store.updateNode(projectId, graph.id, videos[1], { data: { batchCount: 2, lastJobId: 'previous' } });
+  const unexpected = async () => { throw new Error('Unexpected generation'); };
+  const executor = new WorkflowExecutor(store, {
+    reviewFrames: async () => hold, generateImage: unexpected, generateVideo: unexpected,
+    generateAudio: unexpected, generateText: unexpected,
+  });
+  const { canvas } = await executor.runWorkflow(projectId, graph.id, { nodeIds: [videos[1]] });
+  const data = canvas.nodes.find(n => n.id === videos[1])!.data;
+  assert.equal(data.adaptFrameReview?.status, 'hold');
+  assert.equal(data.batchWarning, 0);
+});
+
+test('a held video releases its reservation while a sibling is generating', async t => {
+  const f = await fixture(t, true);
+  if (!f) return;
+  const { graph, store, projectId, videos } = f;
+  const { reserveMediaNode } = await import('../server/workflows/video-reservation.ts');
+  const root = (await store.getProject(projectId)).rootDir;
+  const unexpected = async () => { throw new Error('Unexpected generation'); };
+  let released = false;
+  const executor = new WorkflowExecutor(store, {
+    reviewFrames: async () => hold, generateImage: unexpected, generateAudio: unexpected, generateText: unexpected,
+    async generateVideo(input) {
+      reserveMediaNode(root, graph.id, videos[1])();
+      released = true;
+      return { outputs: [{ buffer: Buffer.from('mock'), mimeType: 'video/mp4' }], model: input.model! };
+    },
+  });
+  await executor.runWorkflow(projectId, graph.id, { nodeIds: videos });
+  assert.equal(released, true);
 });

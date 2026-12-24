@@ -2,6 +2,7 @@ import type {
   BillingSummary, BillingV1, HostInvokeResult, ModelCatalog, ModelInfo, ModelsV1, SessionAccount, SessionV1,
 } from '@opendesignai/contracts';
 import type { AccountStatus, ModelDescriptor, ModelModality, UserSettingsConfig } from '../../../shared/types.ts';
+import { loginClock, withLoginDeadline } from '../store/login-poll.ts';
 import { modelDefaults, modelKey } from './models.ts';
 
 type Result<T> = Promise<HostInvokeResult<T>>;
@@ -58,12 +59,12 @@ async function localResult<T>(run: () => T | Promise<T>): Result<T> {
   }
 }
 
-function toAccount(local: AccountStatus): Account {
+function toAccount(local: AccountStatus, started = loginClock()): Account {
   const state = local.signedIn ? 'signed-in' : local.error ? 'unavailable' : 'signed-out';
   const user = local.signedIn && local.userId
     ? { id: local.userId, name: local.displayName, email: local.email }
     : undefined;
-  return { state, user, local };
+  return { state, user, local: withLoginDeadline(local, started) };
 }
 
 function localSummary(local: AccountStatus): BillingSummary {
@@ -82,10 +83,16 @@ export function createStandaloneCapabilities(
 ): Capabilities {
   return {
     session: {
-      getAccount: (params) => localResult(async () => toAccount(await api.getAccountStatus(params?.refresh))),
+      getAccount: (params) => localResult(async () => {
+        const started = loginClock();
+        return toAccount(await api.getAccountStatus(params?.refresh), started);
+      }),
     },
     auth: {
-      login: (attribution) => localResult(async () => ({ started: true, account: toAccount(await api.startAccountLogin(attribution)) })),
+      login: (attribution) => localResult(async () => {
+        const started = loginClock();
+        return { started: true, account: toAccount(await api.startAccountLogin(attribution), started) };
+      }),
       selectWorkspace: api.selectAccountWorkspace
         ? (id) => localResult(async () => toAccount(await api.selectAccountWorkspace!(id)))
         : undefined,

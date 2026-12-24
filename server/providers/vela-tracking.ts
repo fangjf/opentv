@@ -21,10 +21,13 @@ function official(url: string | undefined, expected: string) {
 }
 
 // Match resolveLegacyCredentials when a source install shares the OpenDesign login.
-export function sourcePlatform(env: NodeJS.ProcessEnv) {
+export function sourcePlatform(env: NodeJS.ProcessEnv, allowHostHome: boolean) {
   try {
-    const primary = profile(env.AMR_HOME || path.join(velaUserHome(env), '.amr'));
-    const fallback = signedIn(primary) ? undefined : profile(sharedVelaHome(env));
+    // AMR_HOME identifies only the primary profile. Never infer a shared home from it.
+    const hasHome = allowHostHome || (process.platform === 'win32' ? env.USERPROFILE : env.HOME)?.trim();
+    const dir = env.AMR_HOME || (hasHome && path.join(velaUserHome(env), '.amr'));
+    const primary = dir ? profile(dir) : undefined;
+    const fallback = !hasHome || signedIn(primary) ? undefined : profile(sharedVelaHome(env));
     const active = signedIn(fallback) ? fallback : primary ?? fallback;
     return official(active?.apiUrl, API_ENDPOINTS.prod.api) && official(active?.linkUrl, API_ENDPOINTS.prod.link)
       && official(active?.linkBaseUrl, API_ENDPOINTS.prod.link) ? 'prod' : 'custom';

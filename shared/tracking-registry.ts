@@ -18,6 +18,10 @@
 
 import type { OpenTvTrackingPage } from './tracking-config.ts';
 
+export function agentBalanceExposure(preflight: boolean) {
+  return { option_value: preflight ? 'preflight' : 'server_402' };
+}
+
 export const TRACKING_UI_TIERS = ['core', 'navigation', 'utility'] as const;
 export type TrackingUiTier = (typeof TRACKING_UI_TIERS)[number];
 

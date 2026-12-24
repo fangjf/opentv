@@ -218,3 +218,42 @@ test('OPEND-7143: a zero receipt replaces the recorded estimate without erasing 
   await store.addProjectCost(ids[0], 0.015);
   assert.equal((await usage()).totalCostUsd, 0.015);
 });
+
+const shot = { id: 'a', index: 1, title: 'Arrival', scene: 'Pier', visualPrompt: 'Boat', durationSec: 5 };
+
+for (const manualFirst of [true, false]) {
+  test(manualFirst ? 'manual script runs keep history without adding usage'
+    : 'unpriced script generations survive switching to manual and deleting the node', async t => {
+    const { store, ids, usage } = await setup(t);
+    const model = 'unpriced-script-model';
+    let calls = 0;
+    const executor = new WorkflowExecutor(store, {
+      async generateText() {
+        calls++;
+        return { text: JSON.stringify({ shots: [shot] }), model, costUsd: 0 };
+      },
+      async generateImage() { throw new Error('unexpected image'); },
+      async generateVideo() { throw new Error('unexpected video'); },
+      async generateAudio() { throw new Error('unexpected audio'); },
+    });
+    const { node } = await store.addNode(...ids, { type: 'script', data: {
+      model, prompt: 'A boat arrives', mode: manualFirst ? 'manual' : 'script',
+      scriptShots: manualFirst ? [shot] : [],
+    } });
+    const run = () => executor.runNode(...ids, node.id, { guarded: true });
+    if (!manualFirst) {
+      await run();
+      assert.equal(calls, 1);
+      await store.updateNode(...ids, node.id, { data: { mode: 'manual' } });
+    }
+    const before = await usage();
+    assert.equal(before.totalGenerations, calls);
+    assert.equal(before.unknownCostCount ?? 0, calls);
+    await run();
+    assert.equal(calls, manualFirst ? 0 : 1);
+    assert.equal((await store.getCanvas(...ids)).nodes[0].data.takeHistory?.length, calls + 1);
+    assert.deepEqual(await usage(), before);
+    await store.deleteNode(...ids, node.id);
+    assert.deepEqual(await usage(), before);
+  });
+}

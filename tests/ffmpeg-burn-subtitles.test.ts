@@ -103,6 +103,21 @@ test('stitch burns timed Chinese cues with a white fill and black outline, prese
     assert.ok(multi.bottom - multi.top > 1.5 * (single.bottom - single.top));
   });
 
+test('an incoming fade starts at the cut and leaves the final caption in the movie and sidecar',
+  { skip: !canBurn }, async () => {
+    const outputPath = path.join(dir, 'fade.mp4');
+    const result = await stitchClips({
+      width, height, fps, outputPath, burnSubtitles: true,
+      clips: [{ path: clip }, { path: clip, transitionIn: 'fade', transitionDurationSec: 1 }],
+      subtitles: [{ startSec: 5, endSec: 5.5, text: 'Final' }],
+    });
+    assert.ok(Math.abs(result.durationSec - 5.5) < 1 / fps);
+    assert.match(await readFile(result.srtPath!, 'utf8'), /00:00:05,000 --> 00:00:05,500\nFinal/);
+    assert.equal((await textPixels(outputPath, 2.25)).black, 0);
+    assert.ok((await textPixels(outputPath, 3.25)).black > width * height * 0.9);
+    assert.ok((await textPixels(outputPath, 5.25)).white > 50);
+  });
+
 test('burn uses the supplied SRT in preference to cues and handles CRLF, BOM and adjacent subtitles',
   { skip: !canBurn }, async () => {
     const subtitlesSrt = '\uFEFF1\r\n00:00:00,000 --> 00:00:00,750\r\n有人在敲门\r\n\r\n' +

@@ -1,3 +1,4 @@
+import { WorkflowFailures } from './WorkflowFailures';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -21,9 +22,7 @@ import {
   type EdgeTypes,
   type FinalConnectionState,
   type IsValidConnection,
-  type Node,
-  type NodeChange,
-  type NodeTypes,
+  type Node, type NodeChange, type NodeTypes,
   type OnConnectStartParams,
 } from '@xyflow/react';
 import reactFlowCss from '@xyflow/react/dist/style.css?inline';
@@ -92,6 +91,7 @@ import {
   detectClientPlatform,
   normalizeWheelDeltas,
 } from '@/utils/canvasInput';
+import { editRecoveryId } from './editRecovery';
 import { workflowTargets } from '@/store/workflowTargets';
 import {
   validateCanvasNodeMediaHealth,
@@ -558,10 +558,9 @@ const CanvasInner: React.FC = () => {
   );
   const issue = workflowErrors?.issues[workflowErrors.index];
   const invalidNode = issue && nodesById.get(issue.nodeId);
-
-  React.useLayoutEffect(() => {
-    const notice = noticeRef.current;
-    const stage = stageRef.current;
+  const measureNotice = useCallback((notice: HTMLDivElement | null) => {
+    noticeRef.current = notice;
+    const stage = stageRef.current ?? notice?.parentElement;
     const app = notice?.closest<HTMLElement>('.otv-app');
     if (!notice || !stage || !app) return;
     const update = () => {
@@ -573,10 +572,11 @@ const CanvasInner: React.FC = () => {
     observer?.observe(notice);
     observer?.observe(stage);
     return () => {
+      noticeRef.current = null;
       observer?.disconnect();
       app.style.removeProperty('--otv-workflow-bottom');
     };
-  }, [invalidNode?.id]);
+  }, []);
 
   const staleIds = useMemo(() => getStaleNodeIds(canvasNodes), [canvasNodes]);
 
@@ -1262,7 +1262,7 @@ const CanvasInner: React.FC = () => {
         } catch {
           // Fall back to asset prompt metadata
         }
-        const textData = buildTextNodeDataFromContent(rawText, asset.name);
+        const textData = buildTextNodeDataFromContent(rawText, asset.name, locale);
         addNode(textData.nodeType, {
           position,
           data: {
@@ -1293,7 +1293,7 @@ const CanvasInner: React.FC = () => {
         },
       });
     },
-    [activeProjectId, activeCanvasId, addNode, updateNode, refreshProjectAssets, pushToast, isZh],
+    [activeProjectId, activeCanvasId, addNode, updateNode, refreshProjectAssets, pushToast, isZh, locale],
   );
 
   const hasSupportedDragPayload = useCallback((dt: DataTransfer | null): boolean => {
@@ -1426,7 +1426,7 @@ const CanvasInner: React.FC = () => {
 
       const plainText = e.dataTransfer.getData('text/plain')?.trim();
       if (plainText) {
-        const textData = buildTextNodeDataFromContent(plainText);
+        const textData = buildTextNodeDataFromContent(plainText, undefined, locale);
         const position = computeDropPositions(flowPos, 1)[0];
         addNode('text', {
           position,
@@ -1443,7 +1443,7 @@ const CanvasInner: React.FC = () => {
       hasSupportedDragPayload,
       reactFlow,
       spawnDroppedInternalAsset,
-      addNode,
+      addNode, locale,
       isZh,
       pushToast,
       spawnDroppedFiles,
@@ -2042,8 +2042,9 @@ const CanvasInner: React.FC = () => {
           openSpawnPickerAt(e.clientX, e.clientY);
         }}
       >
+        {!workflowErrors && <WorkflowFailures noticeRef={measureNotice} />}
         {workflowErrors && issue && invalidNode && (
-          <div ref={noticeRef} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
+          <div ref={measureNotice} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
             <Alert
               className="otv-toast"
               variant="error"
@@ -2148,10 +2149,8 @@ const CanvasInner: React.FC = () => {
               nodeId: node.id,
               nodeLabel: canvasNode ? displayNodeLabel(canvasNode.data) : node.id,
               isStale: canvasNode?.data.status === 'completed' && canvasNode?.data.stale === true,
-              runDisabledReason:
-                availability && !availability.ready
-                  ? availability.reason
-                  : mediaIssue?.message,
+              runDisabledReason: canvasNode && editRecoveryId(useAppStore.getState(), canvasNode)
+                ? undefined : availability && !availability.ready ? availability.reason : mediaIssue?.message,
               runFromNodeDisabledReason: workflowDisabledReasonFor([node.id, ...downstreamIds]),
             });
           }}

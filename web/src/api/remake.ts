@@ -71,6 +71,7 @@ export interface AdaptLookupRequest {
 }
 
 export interface DraftAdaptScriptRequest {
+  locale?: string;
   videoModelMode?: 'auto' | 'fixed';
   analysisId: string;
   videoModel?: string;
@@ -90,6 +91,7 @@ export interface RegenerateSuggestionsRequest {
 export type AdaptAudioSyncMode = 'native' | 'tts';
 
 export interface BuildAdaptWorkflowRequest {
+  locale?: string;
   videoModelMode?: 'auto' | 'fixed';
   autoFilmReview?: boolean;
   autoRetake?: boolean;

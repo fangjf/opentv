@@ -13,9 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import './helpers/connection-results.ts';
 import { assertTurnMetrics, startMockCollector, waitForCondition } from './helpers/tracking-collector.ts';
-import { assertEmptyStitches, assertLocalDiagnostics, assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
+import { assertAssetFailures, assertEmptyStitches, assertMissingAdaptClip, assertLocalDiagnostics, assertExportPairs, assertNoModelGeneration, nodeAttempts } from './helpers/generation-events.ts';
+import { triggerProviderGateFromDock } from './helpers/tracking-dock.ts';
 import { checkBrowserIdentity } from './helpers/tracking-identity.ts';
 import { launchBrowser } from './helpers/browser.ts';
+import { createReporter, endpoints } from '../desktop/src/sentry.ts';
 import { reportHome } from '../desktop/src/firstFrame.ts';
 import { startupTiming } from '../desktop/src/startup.ts';
 import { startMemorySampler } from '../desktop/src/memory-sampler.ts';
@@ -40,10 +42,7 @@ import {
   isTelemetryForceDisabled,
   normalizeFeedbackReasons,
   normalizeTracertEnvironment,
-  normalizeTrackingAgentId,
-  normalizeTrackingHostId,
-  normalizeTrackingModelId,
-  normalizeTrackingProvider,
+  normalizeTrackingAgentId, normalizeTrackingHostId, normalizeTrackingModelId, normalizeTrackingProvider,
   normalizeTrackingTemplateId,
   parseBrowserTrackingRuntimeConfig,
   parseTracertEndpoint,
@@ -59,7 +58,7 @@ import {
   sanitizeTrackingProperties,
   toTrackingWorkId,
 } from '../shared/tracking-config.ts';
-import { TRACKING_UI_TIERS, UI_CLICK_REGISTRY, UI_VIEW_REGISTRY } from '../shared/tracking-registry.ts';
+import { agentBalanceExposure, TRACKING_UI_TIERS, UI_CLICK_REGISTRY, UI_VIEW_REGISTRY } from '../shared/tracking-registry.ts';
 
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
@@ -397,9 +396,12 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     assert.equal(isAutomatedTestRuntime({}, ['--test-reporter=spec']), true);
     assert.equal(isAutomatedTestRuntime({ NODE_ENV: 'production' }, []), false);
 
+    assert.deepEqual(sanitizeTrackingProperties(agentBalanceExposure(true)), { option_value: 'preflight' });
+    assert.deepEqual(sanitizeTrackingProperties(agentBalanceExposure(false)), { option_value: 'server_402' });
     const sanitized = sanitizeTrackingProperties({
       product: 'opentv',
-      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy',
+      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy', check_failure: 'manifest_404',
+      local_missing_resource: 'private.safetensors', node_id: 'private node label', requested_count: 5, succeeded_count: -1, failed_count: 'private',
       badNum: Number.NaN,
       undefKey: undefined,
       prompt: 'secret story prompt',
@@ -407,24 +409,24 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
       email: 'user@example.com',
       rootDir: '/Users/alice/secret',
       nested: {
-        token: 'bearer-xyz',
+        token: 'bearer-xyz', check_failure: 'alice',
         safe: 'ok',
       },
     });
     assert.deepEqual(sanitized, {
       product: 'opentv',
-      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy',
+      duration_ms: 120, install_evidence: 'reported_error', error_category: 'file_busy', check_failure: 'manifest_404',
       nested: { safe: 'ok' },
     });
 
     const nullProto = Object.assign(Object.create(null), {
       product: 'opentv',
       prompt: 'secret',
-      source: 'blank',
+      source: 'blank', local_missing_resource: 'node',
     }) as Record<string, unknown>;
     assert.deepEqual(sanitizeTrackingProperties(nullProto), {
       product: 'opentv',
-      source: 'blank',
+      source: 'blank', local_missing_resource: 'node',
     });
 
     const runtimeCfg = parseBrowserTrackingRuntimeConfig({
@@ -600,7 +602,7 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
         const billing = target === 'billing_plan' ? 'plan' : 'recharge';
         const hookId = target === 'billing_plan' ? 'agent_upgrade' : 'agent_topup';
         const dashboard = `https://open-design.ai/cloud/dashboard?billing=${billing}&workspaceId=old&workspaceId=stale&od_entry_id=old`;
-        for (const billingUrl of [undefined, dashboard]) {
+        for (const billingUrl of [undefined, 'https://example.invalid/checkout', dashboard]) {
           const link = buildOpenDesignOutboundUrl({
             target, telemetryEnabled, billingWorkspaceId: 'ws & personal', hookId, billingUrl,
           });
@@ -675,9 +677,9 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
     const cases: Array<{ file: string; expectedContent: string }> = [
       { file: 'README.md', expectedContent: 'readme_en' },
       { file: 'README.zh-CN.md', expectedContent: 'readme_zh' },
-      { file: 'README.ja.md', expectedContent: 'readme_ja' },
-      { file: 'README.ko.md', expectedContent: 'readme_ko' },
-      { file: 'install.md', expectedContent: 'install_md' },
+      { file: 'README.ja.md', expectedContent: 'readme_ja' }, { file: 'README.ko.md', expectedContent: 'readme_ko' },
+      { file: 'README.id.md', expectedContent: 'readme_id' }, { file: 'README.th.md', expectedContent: 'readme_th' },
+      { file: 'README.tr.md', expectedContent: 'readme_tr' }, { file: 'README.es.md', expectedContent: 'readme_es' }, { file: 'install.md', expectedContent: 'install_md' },
     ];
 
     for (const { file, expectedContent } of cases) {
@@ -2572,11 +2574,7 @@ exec sleep 30`);
       assert.equal(opens()[0].properties?.trigger, 'floating_pill');
 
       await page.click('.otv-empty-card:nth-child(2)');
-      await page.waitForSelector('[data-testid="dock-run-btn"]', { visible: true });
-      // The dock validates empty prompts before calling the store's runNode.
-      await page.locator('[data-testid="dock-run-btn"]').click();
-      await page.type('.otv-dock-prompt-input', 'private-gate-prompt');
-      await page.click('[data-testid="dock-run-btn"]');
+      await triggerProviderGateFromDock(page);
       await page.waitForSelector('[data-testid="provider-setup-modal"] [role="dialog"][aria-modal="true"]');
       await page.keyboard.press('Escape');
       await page.click('.otv-canvas-bottom-bar button:has(.otv-bar-run-label)');
@@ -2853,16 +2851,15 @@ exec sleep 30`);
     assert.equal(normalizeTrackingTemplateId('my-private-drama', false), 'custom');
     assert.equal(normalizeTrackingHostId('cursor'), 'cursor');
     assert.equal(normalizeTrackingHostId('private-host-name'), 'other');
-    assert.deepEqual(
-      normalizeFeedbackReasons(['off_target', '不合预期', 'too_slow', 'off_target', 'free text']),
-      ['off_target', 'too_slow'],
-    );
+    const reasons = normalizeFeedbackReasons(['off_target', '不合预期', 'too_slow', 'off_target', 'free text']);
+    assert.deepEqual(reasons, ['off_target', 'too_slow']);
     assert.equal(classifyTrackingError({ billing: { code: 'insufficient_balance' } }), 'insufficient_balance');
-    assert.equal(classifyTrackingError({ status: 402 }), 'insufficient_balance');
+    const statuses = [401, 402, 403];
+    const local = statuses.map(status => classifyTrackingError({ code: 'local_video_backend_response', status }));
+    assert.deepEqual(local, ['auth', 'runtime', 'auth']);
+    assert.deepEqual(statuses.map(status => classifyTrackingError({ status })), ['auth_expired', 'insufficient_balance', 'tier_limit_exceeded']);
     assert.equal(classifyTrackingError({ billing: { code: 'tier_limit_exceeded' } }), 'tier_limit_exceeded');
-    assert.equal(classifyTrackingError({ status: 403 }), 'tier_limit_exceeded');
     assert.equal(classifyTrackingError({ authExpired: true }), 'auth_expired');
-    assert.equal(classifyTrackingError({ status: 401 }), 'auth_expired');
     assert.equal(classifyTrackingError({ code: 'input_image_rejected' }), 'content_policy');
     assert.equal(classifyTrackingError(new Error('InputImageSensitiveContentDetected.PrivacyInformation')), 'content_policy');
   });
@@ -2947,11 +2944,10 @@ exec sleep 30`);
       assert.deepEqual(singleGens.map(e => e.properties?.attempt_no), [1, 2]);
       for (const gen of singleGens) {
         assertNoModelGeneration(gen.properties!);
-        assert.equal(gen.properties?.caller, 'ui');
-        assert.equal(gen.properties?.run_scope, 'single_node');
-        assert.equal(gen.properties?.work_id, project.id);
-        assert.equal(gen.properties?.node_type, 'text');
-        assert.equal(gen.properties?.outcome, 'success');
+        assert.partialDeepStrictEqual(gen.properties, { caller: 'ui', run_scope: 'single_node', work_id: project.id,
+          node_type: 'text', outcome: 'success', requested_count: 1, succeeded_count: 1, failed_count: 0 });
+        assert.match(String(gen.properties?.node_id), /^[0-9a-f]{64}$/);
+        assert.equal(gen.properties?.node_id, singleGens[0].properties?.node_id);
       }
 
       // 4. Batch workflow run -> emits 2 sub-node generation_finished (run_scope='workflow') + 1 workflow_run_finished
@@ -3112,13 +3108,12 @@ exec sleep 30`);
       assert.ok((await runNode(failNodeId)).status >= 400);
       await handle.tracker.flush(3000);
       const failedAttempts = await nodeAttempts(collector.events, 'image', 2);
-      assert.deepEqual(
-        failedAttempts.map((e) => e.properties?.attempt_no),
-        [1, 2],
-        'Failed generation retries must increment attempt_no monotonically',
-      );
+      assert.deepEqual(failedAttempts.map((e) => e.properties?.attempt_no), [1, 2],
+        'Failed generation retries must increment attempt_no monotonically');
+      assert.notEqual(failedAttempts[0].properties?.node_id, singleGens[0].properties?.node_id);
 
       for (const attempt of failedAttempts) {
+        assert.partialDeepStrictEqual(attempt.properties, { requested_count: 1, succeeded_count: 0, failed_count: 1 });
         assert.equal(attempt.properties?.estimated_cost_usd, 'unknown');
         assert.equal(attempt.properties?.estimated_cost_usd_unknown_reason, 'failure');
       }
@@ -3301,7 +3296,7 @@ exec sleep 30`);
     assert.equal('prompt' in sanitized, false);
   });
 
-  it('tracks outbound placementId/recommendedPlan, Sculta provider route, pre-stitch failures, and remake/adapt sources', async () => {
+  it('tracks outbound placementId/recommendedPlan, Sculta provider route, pre-stitch failures, and remake/adapt sources', async t => {
     // 1. Outbound link builder surfaces validated placementId and recommendedPlan for event attribution
     const attributedLink = buildOpenDesignOutboundUrl({
       target: 'billing_plan',
@@ -3331,7 +3326,6 @@ exec sleep 30`);
     // 2. Sculta local 3D provider normalization and billing route
     assert.equal(normalizeTrackingProvider('sculta'), 'sculta');
     assert.equal(resolveTrackingBillingRoute('sculta'), 'local');
-
     // 3. Server pre-stitch failure + remake/adapt work_created sources
     const collector = await startMockCollector();
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'opentv-tracking-gaps-'));
@@ -3379,15 +3373,12 @@ exec sleep 30`);
         ctx: { surface: 'external_mcp' },
       });
 
-      // Trigger pre-stitch validation failure (missing media file throws inside stitch job)
-      const stitchRes = await fetch(
-        `${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clipPaths: ['assets/videos/nonexistent-clip.mp4'] }),
-        },
-      );
+      const endpoint = `${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`;
+      const stitchRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clipPaths: ['assets/videos/nonexistent-clip.mp4'] }),
+      });
       assert.ok(stitchRes.status >= 400, 'Expected missing clip stitch request to fail');
 
       await handle.tracker.flush(3000);
@@ -3419,8 +3410,9 @@ exec sleep 30`);
       );
       assert.ok(failedStitch, 'Pre-stitch validation failure must emit export_finished with failure outcome');
       assertExportPairs(collector.events, 1, created.project.id);
-      await assertEmptyStitches(`${url}/api/projects/${created.project.id}/canvases/${created.canvas.id}/stitch?wait=1`,
-        created.project.id, handle.tracker, collector.events);
+      await assertAssetFailures(t, handle.store, collector.events, endpoint, handle.tracker);
+      await assertEmptyStitches(endpoint, created.project.id, handle.tracker, collector.events);
+      await assertMissingAdaptClip(handle, created, endpoint, collector.events);
     } finally {
       await handle.close();
       await collector.close();
@@ -3430,7 +3422,6 @@ exec sleep 30`);
 });
 
 it('desktop crash reports honor opt-out, retry offline, correlate symbols, and close the prior session', async t => {
-  const { createReporter, endpoints } = await import('../desktop/src/sentry.ts');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'desktop-reporter-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let consent = true;
@@ -3466,16 +3457,16 @@ it('desktop crash reports honor opt-out, retry offline, correlate symbols, and c
   assert.equal(event.tags.incident_id, 'ABCD-EFGH');
   assert.equal(event.debug_meta.images[0].debug_id, 'debug-id');
   assert.equal(payloads.find(payload => payload.status === 'crashed').attrs.release, event.release);
+  next.capture('main', 'unhandled_rejection', { name: 'Error', locations: [] }, 'ABCD-EFGH', false);
   consent = false;
   next.sync();
   const count = bodies.length;
   next.capture('sidecar', 'startup_failed', { name: 'Error', locations: [] }, 'ABCD-EFGH', true);
   assert.equal(bodies.length, count);
-  for (const name of ['outbox.json', 'session.json']) assert.equal(existsSync(path.join(dir, 'stable', name)), false);
+  for (const name of ['outbox.json', 'session.json', 'error-limit.json']) assert.equal(existsSync(path.join(dir, 'stable', name)), false);
 });
 
 it('desktop crash loops share a bounded send budget across restarts and purge it on revocation', async t => {
-  const { createReporter } = await import('../desktop/src/sentry.ts');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'desktop-crash-loop-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   let attempts = 0;

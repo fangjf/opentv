@@ -109,3 +109,12 @@ export function computeDockPopoverLayout(
     maxHeight,
   };
 }
+
+export function getCanvasElements(dock: HTMLElement | null) {
+  const stage = dock?.closest('.otv-flow-wrap');
+  const bottomBar = stage?.querySelector('.otv-canvas-bottom-bar');
+  const actions = dock?.dataset.nodeId
+    ? stage?.querySelector(`.otv-node-actions[data-id="${CSS.escape(dock.dataset.nodeId)}"]`)
+    : null;
+  return { stage, bottomBar, actions };
+}

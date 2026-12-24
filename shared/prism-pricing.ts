@@ -1,6 +1,6 @@
 import { API_ENV, desktopEnvironment } from './api-environment.ts';
 import type { PlanPerks } from './tv-membership.ts';
-import { z } from 'zod';
+import * as z from 'zod';
 
 /**
  * Canonical Prism CMS resource UUIDs for OpenTV pricing and model catalog display.

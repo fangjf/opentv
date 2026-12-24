@@ -121,6 +121,25 @@ for (const scenario of ['first', 'both', 'reference', 'style', 'none', 'read', '
   });
 }
 
+test('platform image reference validation reports read before dispatch', async t => {
+  const { studio } = await createQuotaFixture(t);
+  const resolved = await studio.providers.resolveModel('opendesign:nano-banana-3', 'image');
+  t.mock.method(studio.providers, 'resolveModel', async () => ({
+    ...resolved, model: { ...resolved.model, supportsReferenceImages: true },
+  }));
+  const { tracker, events } = recording(t);
+  const trace = new GenerationTrace(tracker, { nodeType: 'image' });
+  await assert.rejects(trace.run(() => studio.providers.generateImage({
+    model: 'opendesign:nano-banana-3', prompt: 'rain', referenceImages: [path.join(tmpdir(), 'private-missing.png')],
+  })), error => {
+    assert.equal((error as { code?: string }).code, 'media_input_missing');
+    trace.finish({ outcome: 'failure', error });
+    return true;
+  });
+  assert.equal(events().at(-1)![1]!.failure_stage, 'read');
+  assert.doesNotMatch(JSON.stringify(events()), /private-missing/);
+});
+
 for (const nodeType of ['image', 'audio'] as const) {
   test('platform ' + nodeType + ' reports download when the generated asset returns 404', async t => {
     const { studio } = await createQuotaFixture(t, { unpricedDownloadFailure: true });
@@ -178,3 +197,31 @@ test('concurrent media failures preserve the rejecting step and workflow timing 
   assert.equal(events().at(-1)![1]!.failure_stage, 'read');
   assert.equal(trace.failureDetails('video').failureStage, 'prepare');
 });
+
+for (const kind of ['compatible-edit', 'compatible-generation', 'runway'] as const) {
+  for (const input of ['missing', 'corrupt'] as const) {
+    test(`${kind} ${input} reference reports read without leaking input`, async t => {
+      const { generateCompatibleImage } = await import('../server/providers/compatible.ts');
+      const { upscale } = await import('../server/providers/runway.ts');
+      const { runwayUrl } = await import('../shared/runway.ts');
+      const { writeFile } = await import('node:fs/promises');
+      const dir = await mkdtemp(path.join(tmpdir(), 'private-reference-'));
+      t.after(() => rm(dir, { recursive: true, force: true }));
+      const file = path.join(dir, 'private-input.png');
+      if (input === 'corrupt') await writeFile(file, 'private-corrupt-content');
+      const { tracker, events } = recording(t);
+      const trace = new GenerationTrace(tracker, { nodeType: 'image' });
+      trace.resolved('model', 'provider');
+      const promise = trace.run(() => kind === 'runway'
+        ? upscale({ model: 'model', prompt: 'private-prompt', mode: 'upscale', referenceImages: [file],
+          upscaleReview: { order: 'a'.repeat(64) } as never },
+          { id: 'runway', kind: 'runway', enabled: true, name: 'runway', baseUrl: runwayUrl, apiKey: 'private-key' }, dir)
+        : generateCompatibleImage({ model: kind === 'compatible-edit' ? 'gpt-image-2' : 'doubao-seedream-4-0',
+          providerId: kind === 'compatible-edit' ? 'relay' : 'ark', baseUrl: 'https://example.invalid/v1',
+          prompt: 'private-prompt', referenceImages: [file] }));
+      await assert.rejects(promise, error => { trace.finish({ outcome: 'failure', error }); return true; });
+      assert.equal(events().at(-1)![1]!.failure_stage, 'read');
+      assert.doesNotMatch(JSON.stringify(events()), /private|example\.invalid/);
+    });
+  }
+}

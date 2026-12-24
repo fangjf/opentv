@@ -80,6 +80,16 @@ function parseArgs(argv) {
     throw new Error(`Invalid --engine "${engine}". Expected one of: ${[...VALID_ENGINES].join(', ')}`);
   }
 
+  // Setup and the desktop sidecar can start in different working directories.
+  if (engine === 'h3-ncnn') {
+    if (h3ncnnBin && path.basename(h3ncnnBin) !== h3ncnnBin) h3ncnnBin = path.resolve(h3ncnnBin);
+    if (h3ncnnModelDir) h3ncnnModelDir = path.resolve(h3ncnnModelDir);
+    const endpoint = /^h3ncnn:\/\/(.+)$/i.exec(baseUrl);
+    if (endpoint) baseUrl = 'h3ncnn://' + path.resolve(endpoint[1]);
+    h3ncnnLora = h3ncnnLora.split(',').map(file => file.trim()).filter(Boolean)
+      .map(file => path.resolve(file)).join(',');
+  }
+
   if (!baseUrl) {
     if (engine === 'h3c' && h3cModelDir) {
       baseUrl = `h3c://${h3cModelDir}`;

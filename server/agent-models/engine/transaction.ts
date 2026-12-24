@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { readdir, rm, rmdir } from 'node:fs/promises';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { AgentId } from '../types.ts';
 import { SwitchError } from '../error.ts';
 import { assertLocked, atomicWrite, decode, hash, readBytes, stateDir, withConfigLock } from './io.ts';

@@ -3,6 +3,12 @@
     "zh-CN": "请切换到首尾帧模式，并为当前模型提供首帧和尾帧图片。",
     "en-US": "Select first-last-frame mode and provide both images for this model."
   },
+  "videoSubmissionRefused": {
+    "zh-CN": "视频请求已被拒绝，未重新下单。",
+    "en-US": "The video request was rejected. No new order was placed.",
+    "ja-JP": "動画のリクエストが拒否されました。新たな注文は行われていません。",
+    "ko-KR": "동영상 요청이 거부되었습니다. 새 주문은 접수되지 않았습니다."
+  },
   "videoDownloadFailed": {
     "zh-CN": "视频已生成但下载失败，可恢复或重试",
     "en-US": "The video was generated, but downloading failed. Recover or retry."

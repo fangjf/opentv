@@ -1,18 +1,21 @@
-import { workflowEditOrders } from '../../shared/video-order-inputs.ts';
+import { transientExecutionKeys } from './node-status.ts';
+import { imageInputKey } from '../../shared/rejected-image.ts';
+import { isVideoEditOrder, workflowEditOrders } from '../../shared/video-order-inputs.ts';
 import { fluxVideo, type VideoUpscaleReview } from '../../shared/video-upscale.ts';
 import { referencePlan, withReferenceDependencies } from '../../shared/canvas-inputs.ts';
 import { referenceProtocol, unsupportedReferenceOptions, type ReferenceReview } from '../../shared/video-references.ts';
 import type { ProviderService } from '../providers/store.ts';
 import type { UpscaleReview } from '../../shared/runway.ts';
-import { localizeTemplateInputs } from './template-inputs.ts';
+import { isTemplateMedia } from '../../shared/media-refs.ts';
+import { localizeTemplateInputs, templateImageCachePath } from './template-inputs.ts';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { resolveCanvasVideoMode, validationMessage, canvasMediaInputs, getOrderedIncomingEntries, isWorkflowSource, collectConsumedNodeMediaRefs, NodeValidationError, applyNodeOverrides, validateCanvasWorkflowInputs } from '../../shared/node-validation.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, ModelDescriptor, ProjectMetadata } from '../../shared/types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, NodeTake, ModelDescriptor, ProjectMetadata, VideoOrder } from '../../shared/types.ts';
 import { reviewModel, reviewRow, type RunChoice, type RunConfirmation, type RunReview, type RunRow } from '../../shared/run-review.ts';
 import type { VideoSpec, WorkflowScope } from '../../shared/workflow-scope.ts';
 import { CanvasRevisionConflictError, type ProjectStore } from '../projects/store.ts';
-import { resolveInputAsset, type ProjectAccess } from '../projects/source-access.ts';
+import { resolveInputAsset, unresolvedInputReason, type ProjectAccess } from '../projects/source-access.ts';
 import { assertValidMediaInputs } from '../media/validate-media.ts';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -24,14 +27,45 @@ async function fileDigest(store: ProjectStore, projectId: string, relativePath: 
   return hash.digest('hex');
 }
 
+// Recovery only checks the submitted images. Other media can be offline.
+export async function matchesOrderImages(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument,
+  node: CanvasNode, order: VideoOrder, canAccessProject?: ProjectAccess) {
+  const snapshot = order.imageInputs;
+  if (!snapshot || imageInputKey(canvas, node, project.entities) !== snapshot.key) return false;
+  // Resolve each URL before collecting references, which deduplicates by path.
+  const sources = new Set(canvas.edges.filter(edge => edge.target === node.id).map(edge => edge.source));
+  canvas = { ...canvas, nodes: canvas.nodes.map(source => {
+    if (!sources.has(source.id) || !source.data.outputAssets) return source;
+    const outputAssets = source.data.outputAssets.map(ref => ref.kind === 'image' && isTemplateMedia(ref)
+      ? { ...ref, relativePath: templateImageCachePath(ref) } : ref);
+    return { ...source, data: { ...source.data, outputAssets } };
+  }) };
+  const images = new Set<string>();
+  const entities = isVideoEditOrder(order) ? undefined : project.entities;
+  for (const ref of collectConsumedNodeMediaRefs(canvas, node, { entities })) {
+    if (ref.kind !== 'image') continue;
+    const source = ref.sourceProjectId || project.id;
+    const path = ref.relativePath;
+    if (path.trim().replaceAll('\\', '/').replace(/^\/+/, '').startsWith('remote/')) return false;
+    if (!snapshot.digest) continue;
+    try {
+      images.add(await fileDigest(store, source, path, canAccessProject));
+    } catch (error) {
+      if (source !== project.id && error instanceof Error && error.message === `Project not found: ${source}`) return false;
+      if (unresolvedInputReason(error) !== 'unreadable' || (error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  }
+  return !snapshot.digest || digest([...images].sort()) === snapshot.digest;
+}
+
 // Exclude execution state and the available versions. Editing the request, its incoming
 // connections or the selected upstream take must invalidate the previous result.
 export async function captureRunInputs(store: ProjectStore, project: ProjectMetadata, canvas: CanvasDocument, node: CanvasNode,
   canAccessProject: ProjectAccess | undefined, plannedUpstreamNodeIds?: ReadonlySet<string>,
   model?: ModelDescriptor) {
-  const { status, stale, staleSince, staleReason, errorMessage, errorCode, takeHistory, activeTakeIndex,
-    lastJobId, lastCostUsd, lastDurationMs, outputAssets, outputText, ...inputs } = node.data;
-  delete inputs.rejectedImage;
+  const { takeHistory, activeTakeIndex, lastCostUsd, outputAssets, outputText, ...inputs } = node.data;
+  for (const key of transientExecutionKeys) delete inputs[key];
   const incoming = canvas.edges.filter(edge => edge.target === node.id).map(edge => {
     const source = canvas.nodes.find(n => n.id === edge.source);
     return [edge, source?.data.activeTakeIndex, source?.data.outputText, source?.data.outputAssets, source?.data.prompt];
@@ -76,6 +110,33 @@ export async function takeFingerprints(store: ProjectStore, projectId: string, i
   return {
     inputFingerprint: inputs ? digest([inputs, files]) : undefined,
     outputDigest: digest(files.map((file, index) => [assets[index].kind, file[2]])),
+  };
+}
+
+export async function prepareTakeHistory(store: ProjectStore, projectId: string, take: NodeTake, comparison: CanvasNode,
+  inputs: string | undefined, canAccessProject: ProjectAccess | undefined) {
+  // Compare against the selection before the batch, not its intermediate takes.
+  const prior = comparison.data.takeHistory?.at(comparison.data.activeTakeIndex ?? -1);
+  let priorDigest: string | undefined;
+  if (take.outputAssets?.length) {
+    const fingerprints = await takeFingerprints(store, projectId, inputs, take.outputAssets, canAccessProject)
+      // fail-open: missing fingerprints disable reuse without discarding saved media.
+      .catch(() => undefined);
+    if (fingerprints) Object.assign(take, fingerprints);
+    if (take.outputDigest && prior?.outputAssets?.length && !prior.outputDigest) {
+      const previous = await takeFingerprints(store, projectId, undefined, prior.outputAssets, canAccessProject)
+        // fail-open: an unavailable older asset must not prevent saving the new result.
+        .catch(() => undefined);
+      priorDigest = previous?.outputDigest;
+    }
+  }
+  return (existing: CanvasNode) => {
+    const history = [...(existing.data.takeHistory ?? [])];
+    if (priorDigest && prior) {
+      const index = history.findIndex(item => item.id === prior.id);
+      if (index >= 0) history[index] = { ...history[index], outputDigest: priorDigest };
+    }
+    return { takeHistory: [...history, take], activeTakeIndex: history.length };
   };
 }
 

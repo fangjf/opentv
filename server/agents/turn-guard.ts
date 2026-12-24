@@ -80,6 +80,7 @@ export class TurnGuard {
   readonly taskId = randomUUID();
   readonly progress: TurnProgress;
   trackingContext?: RequestTrackingContext;
+  locale?: string;
   chatId?: string;
   turnId?: string;
   private writing?: { kind: 'stage' | 'tool'; done: PromiseWithResolvers<void> };

@@ -1,3 +1,4 @@
+import shotNames from './shot-names.json' with { type: 'json' };
 import { BRAND } from './brand.ts';
 import type {
   AspectRatio,
@@ -241,12 +242,12 @@ function isShotLikeRecord(item: unknown): item is Record<string, unknown> {
   );
 }
 
-function normalizeParsedShots(rawShots: Array<Record<string, unknown>>): ScriptShot[] {
+function normalizeParsedShots(rawShots: Array<Record<string, unknown>>, shot: string): ScriptShot[] {
   return rawShots.map((item, idx) => ({
     id: String(item.id || `shot-${idx + 1}`),
     index: Number(item.index ?? idx + 1) || idx + 1,
-    title: String(item.title || `镜头 ${idx + 1}`),
-    scene: String(item.scene || item.description || item.visualPrompt || item.visual_prompt || ''),
+    title: String(item.title || `${shot} ${idx + 1}`),
+    scene: String(item.scene || item.description || (item.scene === '' ? '' : item.visualPrompt || item.visual_prompt || '')),
     camera: item.camera ? String(item.camera) : undefined,
     lighting: item.lighting ? String(item.lighting) : undefined,
     characters: Array.isArray(item.characters) ? item.characters.map(String) : undefined,
@@ -271,6 +272,7 @@ function normalizeParsedShots(rawShots: Array<Record<string, unknown>>): ScriptS
 export function buildTextNodeDataFromContent(
   rawText: string,
   filename?: string,
+  locale: keyof typeof shotNames = 'en-US',
 ): {
   nodeType: 'text' | 'script';
   label: string;
@@ -289,7 +291,7 @@ export function buildTextNodeDataFromContent(
     ? firstLine.length > 28
       ? `${firstLine.slice(0, 28)}…`
       : firstLine
-    : '文本素材';
+    : shotNames[locale].asset;
   const label = filename ? extractStem(filename) : fallbackLabel;
 
   if (ext === '.json' && cleaned) {
@@ -303,7 +305,7 @@ export function buildTextNodeDataFromContent(
           ? (parsed as { shots: unknown[] }).shots
           : null;
       if (candidateList && candidateList.length > 0 && candidateList.every(isShotLikeRecord)) {
-        const shots = normalizeParsedShots(candidateList);
+        const shots = normalizeParsedShots(candidateList, shotNames[locale].shot);
         const formatted = shots
           .map(
             (s) =>

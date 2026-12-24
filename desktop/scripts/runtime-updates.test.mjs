@@ -1,10 +1,28 @@
+import './check-failure.test.mjs';
 import './download-range.test.mjs';
 import './download-retry.test.mjs';
 import { testStartupWindows } from './startup-update.test.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import fs from 'node:fs/promises';
 import { test } from 'node:test';
 import { createDesktopUpdates } from '../src/updates.ts';
+import { updateTempDir } from './update-fixtures.mjs';
+
+test('update directory cleanup retries EBUSY while the test clock is frozen', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dir = await updateTempDir(t, 'opentv-retry-');
+  const remove = fs.rm;
+  let attempts = 0;
+  t.mock.method(fs, 'rm', async (path, options) => {
+    if (path === dir && ++attempts === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    await remove(path, options);
+  });
+  t.after(async () => {
+    assert.ok(attempts >= 2);
+    await assert.rejects(fs.stat(dir), { code: 'ENOENT' });
+  });
+});
 
 function fixture(t, version = '0.1.3') {
   const checks = [];

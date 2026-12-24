@@ -42,8 +42,13 @@ export async function listWaveSpeedModels(options: {
       headers: waveHeaders(options.apiKey, { Accept: 'application/json' }),
       signal: options.signal ?? AbortSignal.timeout(12_000),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      if (options.preview) throw new Error(`Catalog HTTP ${res.status}`);
+      return [];
+    }
     const json = (await res.json()) as { code?: number; data?: any[] };
+    if (options.preview && !Array.isArray(json?.data)) throw new Error('Invalid model catalog.');
     const rows = Array.isArray(json?.data) ? json.data : [];
     const models: ModelDescriptor[] = [];
     for (const row of rows) {

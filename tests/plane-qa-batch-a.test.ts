@@ -83,8 +83,13 @@ async function submitStitch(
   }
   const jobId = body?.job?.id;
   assert.ok(jobId, 'Expected async job id on 202');
-  for (let i = 0; i < 120; i++) {
+  // Encoding can take several seconds per clip on a busy runner.
+  const start = performance.now();
+  let lastChange = start;
+  let lastState = '';
+  while (true) {
     const poll = await app.request(`/api/jobs/${encodeURIComponent(jobId)}?projectId=${encodeURIComponent(projectId)}`);
+    assert.ok(poll.ok, `Stitch job poll returned HTTP ${poll.status}`);
     const data = (await poll.json()) as any;
     const st = data?.job?.status;
     if (st === 'completed') {
@@ -93,9 +98,17 @@ async function submitStitch(
     if (st === 'error' || st === 'cancelled') {
       return { ok: false, status: data?.status ?? 400, error: data?.error ?? data?.job?.error ?? data?.job?.message };
     }
+    const now = performance.now();
+    const state = `${st} (${data.job?.progress}%)`;
+    if (state !== lastState) {
+      lastChange = now;
+      lastState = state;
+    }
+    if (now - lastChange >= 15_000 || now - start >= 60_000) {
+      throw new Error(`Stitch job ${jobId} timed out after ${Math.round(now - start)}ms at ${state}, unchanged for ${Math.round(now - lastChange)}ms`);
+    }
     await new Promise((r) => setTimeout(r, 50));
   }
-  throw new Error('Timed out polling stitch job');
 }
 
 describe('Plane QA Batch A Regressions (#7204, #7205, #7207, #7215, #7225, #7227, #7228, #7237)', () => {

@@ -662,3 +662,35 @@
 .otv-sync-dock .otv-dock-body .otv-dock-composer-box {
   flex: none;
 }
+
+.otv-visual-dock:has(.otv-media-retry) {
+  height: 284px;
+  grid-template-rows: 28px minmax(78px, 1fr) auto 36px;
+  gap: var(--od-space-2);
+  overflow-y: auto;
+}
+
+.otv-media-retry {
+  display: grid;
+  gap: var(--od-space-6);
+  padding: var(--od-space-4) var(--od-space-8);
+  background: var(--otv-surface-2);
+  border: 1px solid var(--otv-border);
+  border-radius: var(--od-radius-md);
+  color: var(--otv-text-2);
+  font-size: var(--od-text-xs);
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.otv-media-retry-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--od-space-6);
+}
+
+.otv-media-retry-actions button {
+  flex: 1 0 auto;
+  max-width: 100%;
+}

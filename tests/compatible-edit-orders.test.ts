@@ -8,6 +8,7 @@ import { clientProject, ProjectStore } from '../server/projects/store.ts';
 import { configureCompatibleProxy } from '../server/providers/compatible.ts';
 import { confirmRun, reviewRun } from '../server/workflows/run-review.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
+import { OpenTvTracker } from '../server/tracking.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
 import { requestedVideoEdit } from '../server/providers/media-model.ts';
 import { videoOrderInputsChanged } from '../shared/video-order-inputs.ts';
@@ -307,4 +308,24 @@ test('a new source after 422 gets one fresh attempt that remains guarded after 5
   assert.deepEqual((await store.getProject(ids[0])).videoOrders![0].replacementAttempts, attempts);
   assert.equal(keys.length, 3);
   assert.ok(keys[1] && keys[2] && keys[1] !== keys[2]);
+});
+
+test('a confirmed replacement reports one request even when login fails before dispatch', async t => {
+  const { store, service, ids, node, replacement, order, calls, keys } = await pendingEdit(t, true);
+  node.data.inputAssets = [replacement];
+  node.data.batchCount = 3;
+  await store.updateCanvas(...ids, { nodes: [node] });
+  const tracker = new OpenTvTracker({ spmA: null });
+  const capture = t.mock.method(tracker, 'capture');
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service), {}, tracker);
+  const before = [...keys];
+  await assert.rejects(executor.runNode(...ids, node.id, {
+    confirmedVideoOrderId: order.id,
+    checkLogin: async () => { throw new Error('session ended'); },
+  }), /session ended/);
+  assert.deepEqual(calls, ['POST /videos/edits']);
+  assert.deepEqual(keys, before);
+  const events = capture.mock.calls.filter(call => call.arguments[0] === 'generation_finished');
+  assert.equal(events.length, 1);
+  assert.partialDeepStrictEqual(events[0].arguments[1], { requested_count: 1, succeeded_count: 0, failed_count: 1 });
 });

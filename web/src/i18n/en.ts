@@ -1,3 +1,5 @@
+import { scriptShots } from './script-shots.ts';
+import { scultaSetup } from './sculta-setup.ts';
 import referenceLinkCopy from '../../../shared/reference-link-copy.json' with { type: 'json' };
 import { compatibleFailureCopy } from '../../../shared/compatible-failure.ts';
 import { modelAdviceCopy } from '../../../shared/model-advice-copy.ts';
@@ -43,7 +45,7 @@ export const en = {
     starting: 'Connecting to OpenDesign…',
     pending: 'Signing in. Confirm access in your browser.',
     cancelled: 'Sign-in cancelled.',
-    timeout: 'Sign-in timed out. Please try again.',
+    timeout: 'This sign-in link has expired.', renew: 'Get a new link',
     network_error: 'Cannot reach the sign-in service. Check your network or proxy.',
     browser_open_error: 'Browser unavailable. Retry and open the link manually.',
     credential_persist_error: 'Could not save credentials. Check keychain or file permissions.',
@@ -64,6 +66,7 @@ export const en = {
     restart: 'Restart sign-in',
   },
   modelAdvice: modelAdviceCopy['en-US'],
+  scultaSetup: scultaSetup['en-US'],
   invalidScultaOutput: (format: string) => `The modeling tool produced an invalid ${format} file. Nothing was saved. Check the tool version and try again.`,
   emptyScultaOutput: (format: string) => `The generated ${format} file is empty. Nothing was saved. Check the model and try again.`,
   videoReferences: {
@@ -105,8 +108,18 @@ export const en = {
     step: 'Step-by-step', auto: 'Auto-approve', change: 'Change approval mode',
     unread: (count: number) => `${count} unread`,
   },
+  scriptShots: scriptShots['en-US'],
   desktopControls: { projects: 'Open projects', model: 'Model name', script: 'Model script' },
   transcriptionUnavailable: 'Speech recognition unavailable. Set OPENTV_VOICE_WHISPER_URL and restart, or use text input.',
+  directorFunding: {
+    switching: 'Switching…',
+    title: 'Insufficient balance',
+    hint: 'Your draft is saved. After topping up, click Continue to send it.',
+    topUp: 'Top up',
+    key: 'Use my API key',
+    local: 'Use a local agent',
+    resume: 'Continue',
+  },
   agentFeedback: {
     dshEmpty: 'DSH returned no response and completed no tools. Try again.',
     dshPartial: 'The DSH response is incomplete.',

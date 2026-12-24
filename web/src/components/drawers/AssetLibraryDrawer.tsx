@@ -193,7 +193,7 @@ export const AssetLibraryDrawer: React.FC = () => {
       } catch {
         // Fall back to stored prompt metadata
       }
-      const textData = buildTextNodeDataFromContent(rawText, asset.name);
+      const textData = buildTextNodeDataFromContent(rawText, asset.name, locale);
       addNode(textData.nodeType, {
         data: {
           label: textData.label,

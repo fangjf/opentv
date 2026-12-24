@@ -164,6 +164,7 @@ export function configureProduction(
   story: Story,
   settings: AdaptProductionSettings,
   videoModel?: ModelDescriptor,
+  voiceover = 'Voiceover',
 ) {
   const { nodes, edges } = graph;
   const editor = nodes.find(n => n.id === 'adapt-editor');
@@ -290,7 +291,7 @@ export function configureProduction(
       spec.audioNodeId = ttsId;
       nodes.push({
         id: ttsId, type: 'audio', position: { x: video.position.x, y: video.position.y + 150 },
-        data: { label: 'S' + String(i + 1).padStart(2, '0') + ' 配音 · ' + name,
+        data: { label: 'S' + String(i + 1).padStart(2, '0') + ' ' + voiceover + ' · ' + name,
           speakerName: name, voiceId: voices.get(name), nodeType: 'audio', status: 'idle',
           model: settings.audioModel, audioTrackKind: 'voiceover', prompt: shot.dialogue, dialogueText: shot.dialogue },
       });

@@ -32,7 +32,9 @@ export function takeKey(take: Pick<TakeUsage, 'id' | 'createdAt'>): string {
   return `${take.id}:${take.createdAt}`;
 }
 
-export function takeUsage(node: CanvasNode, take: NodeTake): TakeUsage {
+export function takeUsage(node: CanvasNode, take: NodeTake): TakeUsage | undefined {
+  // Only the no-provider branch marks its take. The editable node mode can change later.
+  if (node.type === 'script' && take.mode === 'manual') return undefined;
   return {
     id: take.id,
     createdAt: take.createdAt,
@@ -126,7 +128,10 @@ export async function computeUsageAnalytics(
         if (node.type === 'editor') continue;
         const { takeHistory, lastCostUsd, model, durationSec } = node.data;
         if (takeHistory?.length) {
-          for (const take of takeHistory) addTake(takeUsage(node, take));
+          for (const take of takeHistory) {
+            const usage = takeUsage(node, take);
+            if (usage) addTake(usage);
+          }
         } else if (lastCostUsd !== undefined && lastCostUsd > 0) {
           // Legacy runs may have only a cost. Library assets also have outputs and completed status.
           addGeneration({ modality: modalityForNode(node), modelId: model, costUsd: lastCostUsd, durationSec });

@@ -1012,7 +1012,7 @@ function hasCredentialedNonAtlasProvider(
     const matchesProvider = p.id ? p.id === model.providerId : p.kind === model.providerKind;
     if (!matchesProvider) return false;
     if (p.kind === 'local-video') return true;
-    if (p.kind === 'fal' || p.kind === 'wavespeed' || p.kind === 'runway') {
+    if (p.kind === 'fal' || p.kind === 'wavespeed' || p.kind === 'imagineart' || p.kind === 'runway') {
       return Boolean(p.hasApiKey || p.apiKey?.trim());
     }
     if (p.kind === 'openai-compatible') {

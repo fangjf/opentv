@@ -13,7 +13,7 @@ import { pipeline } from 'node:stream/promises';
 import type { Context } from 'hono';
 import { AgentImportError } from '../agents/turn-policy.ts';
 import { AgentTurnError } from '../agents/turn-error.ts';
-import { AgentTurnNotSavedError, SessionCanvasMismatchError, SessionProviderMismatchError, StaleAgentSelectionError, TurnInProgressError } from '../agents/runtime.ts';
+import { DirectorShortfallError, AgentTurnNotSavedError, SessionCanvasMismatchError, SessionProviderMismatchError, StaleAgentSelectionError, TurnInProgressError } from '../agents/runtime.ts';
 import { AgentSettingsConflict } from '../agents/turn-decisions.ts';
 import { MissingArchiveAssetsError } from '../projects/archive.ts';
 import { CanvasRevisionConflictError } from '../projects/store.ts';
@@ -21,14 +21,16 @@ import { assetResponse } from '../asset-response.ts';
 import type { WorkflowJob } from '../../shared/types.ts';
 import { MissingArkCredentialsError, MissingProviderCredentialsError, ModelUnavailableError, NoAccountModelError } from '../providers/store.ts';
 import { OpenDesignMediaError, WorkspaceUnavailableError } from '../providers/opendesign.ts';
-import { VideoPendingError, VideoRecoveryAccessError } from '../providers/errors.ts';
+import { MediaNodeBusyError, VideoPendingError, VideoRecoveryAccessError } from '../providers/errors.ts';
+import { LocalVideoRequestError } from '../providers/local-diagnostics.ts';
 import { LocalImageError } from '../providers/local-image.ts';
 import { LinkError } from '../providers/link.ts';
 import { NodeValidationError, type JobRetention, type WorkflowExecutor } from './executor.ts';
 
 // Keep the public error details identical for ?wait=1 and polled jobs.
 export function operationFailure(error: unknown): ({ status: 400 | 401 | 402 | 403 | 409 | 429 } & Record<string, unknown>) | undefined {
-  if (error instanceof LocalImageError) return { status: 400, code: error.code };
+  if (error instanceof MediaNodeBusyError) return { status: 409, code: 'media_node_busy' };
+  if (error instanceof LocalImageError || error instanceof LocalVideoRequestError) return { status: 400, code: error.code };
   if (error instanceof VideoPendingError) {
     return {
       status: 409, code: 'video_pending', taskId: error.taskId, timedOut: error.timedOut,
@@ -36,6 +38,7 @@ export function operationFailure(error: unknown): ({ status: 400 | 401 | 402 | 4
     };
   }
   if (error instanceof VideoRecoveryAccessError) return { status: error.status, code: 'video_recovery_access' };
+  if (error instanceof DirectorShortfallError) return { status: 409, code: 'director_insufficient_balance' };
   if (error instanceof AgentTurnNotSavedError) return { status: 409, code: 'agent_turn_not_saved' };
   if (error instanceof AgentSettingsConflict) return { status: 409, code: 'agent_settings_conflict' };
   if (error instanceof StaleAgentSelectionError) return { status: 409, code: 'stale_agent_selection' };
@@ -326,7 +329,7 @@ export class HttpJobs {
       controller.signal.throwIfAborted();
       const job = this.executor.settledJob(id)!;
       const completed: WorkflowJob = {
-        ...job, status: 'completed', progress: 100, message: '已完成', finishedAt: new Date().toISOString(),
+        ...job, status: 'completed', progress: 100, message: 'progress.done', finishedAt: new Date().toISOString(),
       };
       if (value && typeof value === 'object' && 'job' in value) {
         const returned = value.job as WorkflowJob;
@@ -347,7 +350,7 @@ export class HttpJobs {
         ...this.executor.settledJob(id)!, status: controller.signal.aborted ? 'cancelled' : pending ? 'waiting' : 'error',
         queueReason: undefined, queueAhead: undefined, ...(pending ? { progress: 100 } : {}),
         message, error: error instanceof VideoPendingError ? undefined : message, finishedAt: new Date().toISOString(),
-      });
+      }, error);
     } finally {
       this.active.delete(controller);
       this.activeNodes.delete(controller);

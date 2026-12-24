@@ -121,6 +121,7 @@ const build = candidate.steps.find((s: Step) => s.id === 'build');
 function runBuild(env: NodeJS.ProcessEnv = {}) {
   const stub = `exec 3>&2
   retries=0
+  node() { echo "$*" >&3; return 1; }
   sleep() { retries=$((retries + 1)); }
   timeout() { shift; "$@"; }
   gh() {
@@ -239,12 +240,13 @@ test('only transient lookup errors delay watch', () => {
   }
 });
 
-test('a failed watch stops the release without retrying the run or dispatch', () => {
+test('a failed watch delegates to the guarded retry helper without redispatching', () => {
   for (const id of ['123', '456']) {
     const result = runBuild({ FAILED_RUN: id });
     assert.equal(result.status, 1);
     assert.equal(result.stderr.match(/\/dispatches/g)?.length, id === '123' ? 1 : 2);
     assert.equal(result.stderr.match(new RegExp('run watch ' + id, 'g'))?.length, 1);
+    assert.ok(result.stderr.includes('scripts/release/retry-unacquired.ts ' + id));
   }
 });
 

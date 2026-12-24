@@ -154,10 +154,10 @@ test('OPEND-7565: poll progress for receipts with progress, without progress, an
   const tenMinutes = 10 * 60_000;
   const withProgress = resolveUpstreamPollProgress({ status: 'running', progress: 0.42 }, tenMinutes, 240);
   assert.equal(withProgress?.progress, 42);
-  assert.match(withProgress?.message ?? '', /云端生成中/);
+  assert.equal(withProgress?.message, 'progress.cloudGenerate:600');
   const estimated = resolveUpstreamPollProgress({ status: 'running' }, tenMinutes, 240);
   assert.equal(estimated?.progress, 88);
-  assert.match(estimated?.message ?? '', /云端生成中/);
+  assert.equal(estimated?.message, 'progress.cloudGenerate:600');
   const unconfirmed = resolveUpstreamPollProgress(
     { status: 'running', phase: 'needs_reconciliation', progress: 0.7 }, tenMinutes, 240);
   assert.equal(unconfirmed, undefined, 'no time-based or stale estimate for an unconfirmed task');

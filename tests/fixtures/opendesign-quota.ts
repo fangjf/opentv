@@ -24,8 +24,10 @@ interface MockVideoAttempt {
 }
 
 interface QuotaFixtureOptions {
+  mediaBatches?: boolean;
   videoQuota?: number;
   missingAssets?: boolean;
+  noIdentity?: boolean;
   unpricedDownloadFailure?: boolean;
   /** Additional video models in the catalog, with the Magi-2 capabilities. */
   extraVideoModels?: string[];
@@ -45,6 +47,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
   let taskSeq = 0;
 
   const state = {
+    workspace: 'ws_team',
     videoQuota: opts.videoQuota ?? 1,
     activeVideoTasks: new Set<string>(),
     completedVideoTasks: new Set<string>(),
@@ -71,8 +74,14 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     uploadInits: [] as Array<{ idempotencyKey?: string; assetId: string }>,
     uploadPuts: 0,
     uploadCommits: 0,
+    requests: [] as { url: string; method: string; body: string; key?: string; workspace?: string; contentType?: string }[],
+    imageFault: undefined as { status: number; body: unknown } | undefined,
     imageTasks: 0,
     imagePollUnauthorized: false,
+    imageLookups: [] as string[],
+    imageFailureCost: undefined as number | undefined,
+    imageTerminal: undefined as 'failed' | 'expired' | undefined,
+    onImagePoll: undefined as (() => void) | undefined,
     onVideoAccepted: undefined as ((taskId: string, prompt: string) => void) | undefined,
     onImageSubmitted: undefined as (() => void) | undefined,
     logout: async () => {
@@ -121,7 +130,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
       return json({
         items: [
           {
-            workspaceId: 'ws_team',
+            workspaceId: state.workspace,
             workspaceName: 'Nexu Studio',
             workspaceType: 'team',
             role: 'owner',
@@ -134,12 +143,12 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
       });
     }
 
-    if (url === '/api/v1/workspaces/ws_team/billing/snapshot') {
+    if (url === '/api/v1/workspaces/' + state.workspace + '/billing/snapshot') {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       return json({
         schemaVersion: 1,
         billingMode: 'shared',
-        workspaceId: 'ws_team',
+        workspaceId: state.workspace,
         billing: { billingState: 'active', planId: 'plus' },
         plan: { tier: 'plus', interval: 'monthly', status: 'active' },
         wallet: { balanceUsd: '371.04' },
@@ -217,13 +226,19 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     if (opts.missingAssets && url === '/api/v1/media/audio/tasks/sound-1') return json({ status: 'succeeded', actual_cost_usd: 0.03 });
     if (req.method === 'POST' && url === '/api/v1/media/images/generations') {
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
-      for await (const _chunk of req) { /* drain */ }
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      state.requests.push({ url, method: req.method, body, key: idempotencyKey, workspace: wsHeader, contentType: req.headers['content-type'] });
+      if (state.imageFault) return json(state.imageFault.body, state.imageFault.status);
       const id = `img-${++state.imageTasks}`;
       state.onImageSubmitted?.();
       return json({ task_id: id });
     }
 
     if (req.method === 'GET' && /^\/api\/v1\/media\/images\/tasks\/[^/]+$/.test(url)) {
+      state.imageLookups.push(url.split('/').at(-1)!);
+      state.onImagePoll?.();
+      if (state.imageTerminal) return json({ status: state.imageTerminal, actual_cost_usd: state.imageFailureCost });
       if (state.imagePollUnauthorized) return json({}, 401);
       if (state.holdImageCompletion) {
         return json({ status: 'running' });
@@ -245,6 +260,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
       if (auth !== `Bearer ${controlKey}`) return json({ error: 'unauthorized' }, 401);
       let raw = '';
       for await (const chunk of req) raw += chunk;
+      state.requests.push({ method: req.method, url, body: raw, key: idempotencyKey, workspace: wsHeader, contentType: req.headers['content-type'] });
       const body = JSON.parse(raw) as {
         model?: string;
         prompt?: string;
@@ -267,6 +283,11 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
           status: customFault.status,
           images: body.images,
         });
+        if (customFault.status === 0) return res.destroy();
+        if (customFault.body === undefined) {
+          res.writeHead(customFault.status);
+          return res.end('not-json');
+        }
         return json(customFault.body, customFault.status, customFault.headers);
       }
 
@@ -339,13 +360,15 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
           linkUrl: apiUrl + '/link',
           controlKey,
           runtimeKey,
-          user: { id: 'user-a', email: 'creator@test.local' },
+          user: opts.noIdentity ? undefined : { id: 'user-a', email: 'creator@test.local' },
         },
       },
     }),
   );
 
+  const enabled = opts.mediaBatches ?? runtime.mediaBatches;
   runtime.setEnvironment({
+    ...(enabled && { OPENTV_MEDIA_BATCHES: '1' }),
     HOME: home,
     PATH: '',
     AMR_HOME: amr,
@@ -360,6 +383,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     enableWatcher: false,
   });
   runtime.trackStudio(studio);
+  assert.equal(studio.store.mediaBatches, enabled);
   await studio.providers.getAccountStatus(true);
 
   const createVideoNode = (

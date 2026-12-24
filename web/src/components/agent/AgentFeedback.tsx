@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { safeRechargeUrl } from '@shared/link-billing';
+import { agentBalanceExposure } from '@shared/tracking-registry';
 import { external, getHost } from '@/host';
 import { useI18n } from '@/store/useI18n';
 import { getTranslations } from '@/i18n';
@@ -24,11 +24,27 @@ async function openRecharge(url: string) {
   }
 }
 
-export function AgentErrorNotice({ error, partialAnswer }: { error: AgentTurnError; partialAnswer?: boolean }) {
+type PreviewActions = { local: () => void; resume: () => void; disabled: boolean };
+
+export function DirectorFundingNotice({ preview }: { preview: PreviewActions }) {
+  return (
+    <div className="otv-recovery-card is-failed" data-testid="director-funding">
+      <div className="otv-recovery-copy">
+        <AgentErrorNotice error={{ code: 'insufficient_balance' }} preview={preview} />
+      </div>
+    </div>
+  );
+}
+
+export function AgentErrorNotice({ error, partialAnswer, preview }: {
+  error: AgentTurnError;
+  partialAnswer?: boolean;
+  preview?: PreviewActions;
+}) {
   const locale = useAppStore((s) => s.locale);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const openSettings = useAppStore((s) => s.openSettings);
-  const copy = useI18n().agentFeedback;
+  const { agentFeedback: copy, directorFunding } = useI18n();
   const [entryId, setEntryId] = useState<string>(() => createTrackingEntryId());
   const pricingEnabled = useAppStore(s => s.runtimeConfig.featureFlags.pricingPageEnabled);
   const isBillingError = error.code === 'tier_limit_exceeded' || error.code === 'insufficient_balance';
@@ -50,6 +66,7 @@ export function AgentErrorNotice({ error, partialAnswer }: { error: AgentTurnErr
     hookId
       ? {
           hook_id: hookId,
+          ...(error.code === 'insufficient_balance' ? agentBalanceExposure(Boolean(preview)) : {}),
           entry_id: entryId,
           ...(activeProjectId ? { work_id: activeProjectId } : {}),
         }
@@ -123,24 +140,35 @@ export function AgentErrorNotice({ error, partialAnswer }: { error: AgentTurnErr
   const billingHookId = tier ? 'agent_upgrade' : 'agent_topup';
   const reset = resetAt == null ? null : new Date(typeof resetAt === 'number' && resetAt < 1e12 ? resetAt * 1000 : resetAt);
   const action = tier ? copy.upgrade : copy.topUp;
+  const billingLink = (
+    <AttributedOutboundLink
+      targetKind={tier ? 'billing_plan' : 'billing_recharge'}
+      hookId={billingHookId}
+      entryId={entryId}
+      onEntryIdRotated={setEntryId}
+      area="agent_error"
+      element={billingHookId}
+      billingUrl={rechargeUrl ?? recharge_url}
+      onOpenExternal={getHost().available(external) ? openRecharge : undefined}
+    >
+      {preview ? directorFunding.topUp : action}
+    </AttributedOutboundLink>
+  );
   return (
     <div role="alert">
-      <div>{tier ? copy.tier : copy.balance}</div>
+      {preview && <strong className="otv-recovery-title">{directorFunding.title}</strong>}
+      <div>{preview ? directorFunding.hint : tier ? copy.tier : copy.balance}</div>
       {reset && Number.isFinite(reset.getTime()) && (
         <div>{copy.reset}{reset.toLocaleString(locale)}</div>
       )}
-      <AttributedOutboundLink
-        targetKind={tier ? 'billing_plan' : 'billing_recharge'}
-        hookId={billingHookId}
-        entryId={entryId}
-        onEntryIdRotated={setEntryId}
-        area="agent_error"
-        element={billingHookId}
-        billingUrl={safeRechargeUrl(rechargeUrl ?? recharge_url)}
-        onOpenExternal={getHost().available(external) ? openRecharge : undefined}
-      >
-        {action}
-      </AttributedOutboundLink>
+      {preview ? (
+        <div className="otv-recovery-actions">
+          {billingLink}
+          <Button size="sm" type="button" variant="secondary" onClick={() => openSettings('providers')}>{directorFunding.key}</Button>
+          <Button size="sm" type="button" variant="secondary" onClick={preview.local}>{directorFunding.local}</Button>
+          <Button size="sm" type="button" disabled={preview.disabled} onClick={preview.resume}>{directorFunding.resume}</Button>
+        </div>
+      ) : billingLink}
     </div>
   );
 }

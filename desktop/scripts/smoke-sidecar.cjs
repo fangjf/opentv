@@ -33,6 +33,9 @@ async function checkServer(check, limits, expectedVersion) {
     const response = await fetch(server.url + '/api/health', { headers, signal: AbortSignal.timeout(5000) });
     const health = await response.json();
     if (!response.ok || health.ok !== true) throw new Error('Sidecar health check failed');
+    const sculta = await fetch(server.url + '/api/3d/sculta/status', { headers, signal: AbortSignal.timeout(15000) });
+    strictEqual(sculta.status, 200);
+    strictEqual((await sculta.json()).mode, 'bundled');
     const tracking = await fetch(server.url + '/api/tracking/config', { headers, signal: AbortSignal.timeout(5000) });
     strictEqual(tracking.status, 200);
     const config = await tracking.json();
@@ -151,6 +154,7 @@ async function checkServer(check, limits, expectedVersion) {
 }
 
 function smoke(executable, resources) {
+  const isolate = require('./isolate-sculta.cjs');
   const home = mkdtempSync(join(tmpdir(), 'opentv sidecar-'));
   try {
     // Keep module resolution away from the checkout's node_modules, even with a custom TMPDIR.
@@ -161,7 +165,7 @@ function smoke(executable, resources) {
     const sidecar = join(home, 'app-server');
     cpSync(join(resources, 'app-server'), sidecar, { recursive: true });
     const checks = [
-      ['server/index.mjs', `await (${checkServer})(${checkBudgets}, ${JSON.stringify(limits)}, ${JSON.stringify(require('../../shared/yt-dlp.json').version)});`],
+      ['server/index.mjs', `await (${isolate})(); await (${checkServer})(${checkBudgets}, ${JSON.stringify(limits)}, ${JSON.stringify(require('../../shared/yt-dlp.json').version)});`],
       ['mcp/index.mjs', 'await import(process.argv[1])'],
     ];
     for (const [entry, script] of checks) {

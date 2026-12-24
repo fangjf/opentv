@@ -193,6 +193,10 @@ describe('shared/asset-drop', () => {
     assert.equal(srt.nodeType, 'script');
     assert.equal(srt.label, 'ep01');
 
+    for (const [locale, title] of [['en-US', 'Shot 1'], ['zh-CN', '镜头 1']] as const) {
+      const imported = buildTextNodeDataFromContent('[{"scene":"街道"},{"title":"原文"}]', 'shots.json', locale);
+      assert.deepEqual(imported.scriptShots?.map(s => s.title), [title, '原文']);
+    }
     const jsonShots = buildTextNodeDataFromContent(
       JSON.stringify({
         shots: [
@@ -411,6 +415,10 @@ describe('server store & workflow executor integration for dropped assets', () =
     assert.ok(textPrompts[0].includes('主角参考图'));
     const shotImgNodes = res.canvas.nodes.filter((n) => n.id.startsWith('shot-img-'));
     assert.equal(shotImgNodes.length, 1);
+    assert.equal(shotImgNodes[0].data.label, 'Shot 1 Image · 街头亮相');
+    for (const title of ['Shot 1 Video', 'Shot 1 Voiceover', 'Final Edit']) {
+      assert.ok(res.canvas.nodes.some(node => node.data.label === title));
+    }
     const refEdge = res.canvas.edges.find(
       (e) =>
         e.source === imgNode.id &&

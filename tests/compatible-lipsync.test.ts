@@ -88,7 +88,7 @@ async function setup(t: TestContext) {
   await writeFile(file, video);
   await writeFile(voice, audio);
   const calls: string[] = [];
-  const state = { status: 'COMPLETED', outputUrl, id: 'job_1', http: 200, dispatches: 0, downloads: 0, output };
+  const state = { keys: [] as string[], status: 'COMPLETED', outputUrl, id: 'job_1', http: 200, dispatches: 0, downloads: 0, output };
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url === outputUrl) {
       state.downloads++;
@@ -111,6 +111,7 @@ async function setup(t: TestContext) {
       assert.deepEqual(JSON.parse(String(body.get('options'))), { sync_mode: 'trim' });
       assert.equal((body.get('audio') as File).size, audio.length);
       assert.equal((body.get('video') as File).name, 'video.mp4');
+      state.keys.push(headers.get('Idempotency-Key')!);
       assert.match(headers.get('Idempotency-Key')!, /^[0-9a-f]{64}$/);
       return Response.json({ id: state.id, status: 'PENDING' }, { status: state.http });
     }
@@ -624,3 +625,61 @@ for (const stopOnError of [true, false]) for (const mode of ['text-to-video', un
     assert.deepEqual(calls, []);
   });
 }
+
+async function editToSync(t: TestContext) {
+  const { dir, service, state, req } = await setup(t);
+  const store = new ProjectStore(dir, {}, { OPENTV_MEDIA_BATCHES: '1' });
+  const { project, canvas } = await store.createProject({ name: 'Sync replacement' });
+  const inputAssets = [
+    await store.saveAssetBuffer(project.id, { buffer: video, kind: 'video', filename: 'clip.mp4' }),
+    await store.saveAssetBuffer(project.id, { buffer: audio, kind: 'audio', filename: 'voice.wav' }),
+  ];
+  const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: { model, providerId, mode: 'lipsync', inputAssets } });
+  await store.addProjectCost(project.id, 0, {
+    id: 'original', taskId: 'edit', status: 'pending', accountHash: 'other', canvasId: canvas.id, nodeId: node.id,
+    compatible: { protocol: 'openai-videos', providerId: 'other' },
+    take: { id: 'old', createdAt: '', mode: 'video-to-video', modelId: 'editing', prompt: '' },
+  });
+  const run = () => new WorkflowExecutor(store, createWorkflowProviderAdapter(service)).runNode(project.id, canvas.id, node.id, {
+    confirmedVideoOrderId: 'original',
+    expectedVideoSpecs: { [node.id]: { durationSec: 5, resolution: '720p', syncBinding: req.syncBinding } },
+  });
+  return { state, store, project, canvas, run, node, service, req };
+}
+
+test('Sync replacement advances its hashed key only after an explicit rejection', async t => {
+  const { state, store, project, run } = await editToSync(t);
+  state.http = 422;
+  await assert.rejects(run, /422/);
+  assert.equal((await store.getProject(project.id)).videoOrders![0].supersededBy, undefined);
+  state.http = 200;
+  const { job } = await run();
+  assert.equal(state.keys.length, 2);
+  assert.notEqual(state.keys[0], state.keys[1]);
+  assert.equal((await store.getProject(project.id)).videoOrders![0].supersededBy, job.id);
+});
+
+test('Sync rejection propagates a failed project write instead of HTTP 422', async t => {
+  const { state, store, run } = await editToSync(t);
+  state.http = 422;
+  t.mock.method(store, 'addProjectCost', async () => { throw new Error('Receipt storage failed'); });
+  await assert.rejects(run, /Receipt storage failed/);
+  assert.equal(state.keys.length, 1);
+});
+
+test('Sync replacement recovery attaches the exact saved file to its order', async t => {
+  const { state, store, run, project, service, canvas, node } = await editToSync(t);
+  state.output = Buffer.from('bad output');
+  await assert.rejects(run);
+  state.output = output;
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  const orders = async () => (await store.getProject(project.id)).videoOrders!;
+  const [old, replacement] = await orders();
+  assert.equal(old.supersededBy, replacement.jobId);
+  assert.equal((await executor.recoverVideoOrder(project.id, replacement.id)).status, 'saved');
+  const saved = (await orders())[1];
+  const clip = (await store.getCanvas(project.id, canvas.id)).nodes.find(n => n.id === node.id)!.data.outputAssets![0];
+  assert.deepEqual(saved.take.outputAssets, [clip]);
+  assert.deepEqual(await fs.readFile(path.join(project.rootDir, clip.relativePath)), output);
+  assert.equal(state.keys.length, 1);
+});

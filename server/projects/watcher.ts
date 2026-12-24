@@ -130,7 +130,7 @@ export class ProjectWatcher {
     return changed;
   }
 
-  watchProject(project: ProjectMetadata): void {
+  watchProject(project: Pick<ProjectMetadata, 'id' | 'rootDir'>): void {
     const existing = this.watchers.get(project.id);
     if (existing && existing.rootDir === project.rootDir) {
       return;
@@ -163,7 +163,7 @@ export class ProjectWatcher {
     }
   }
 
-  unwatchProject(projectId: string): void {
+  unwatchProject(projectId: string) {
     const watched = this.watchers.get(projectId);
     if (watched) {
       try {
@@ -172,6 +172,12 @@ export class ProjectWatcher {
         // Ignore close errors
       }
       this.watchers.delete(projectId);
+      const generation = this.generation;
+      return () => {
+        if (generation === this.generation && !this.watchers.has(projectId)) {
+          this.watchProject({ id: projectId, rootDir: watched.rootDir });
+        }
+      };
     }
   }
 

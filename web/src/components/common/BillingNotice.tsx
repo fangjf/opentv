@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { showPricing, useAppStore } from '../../store/useAppStore';
-import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
+import type { LinkBilling } from '@shared/link-billing';
 import { AttributedOutboundLink } from './AttributedOutboundLink';
 import { createTrackingEntryId } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
@@ -37,7 +37,7 @@ export function BillingNotice({
     ? reset.toLocaleString(zh ? 'zh-CN' : 'en-US') : '';
   const sharedLinkProps = {
     targetKind: (tier ? 'billing_plan' : 'billing_recharge') as 'billing_plan' | 'billing_recharge',
-    billingUrl: safeRechargeUrl(billing.rechargeUrl),
+    billingUrl: billing.rechargeUrl,
     hookId,
     entryId,
     onEntryIdRotated: setEntryId,

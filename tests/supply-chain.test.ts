@@ -611,7 +611,11 @@ test('CycloneDX inventory records licenses, scope, the dependency graph, the mac
   assert.equal(find(desktopSbom('.', sources, 'win32-x64'), 'h3'), undefined);
   const pins = JSON.parse(read('shared/yt-dlp.json'));
   for (const os of ['darwin', 'linux', 'win32']) {
-    const tool = find(desktopSbom('.', sources, os + '-x64'), 'yt-dlp');
+    const sbom = desktopSbom('.', sources, os + '-x64');
+    const sculta = find(sbom, 'sculta-3d');
+    assert.equal(sculta?.scope, 'required');
+    assert.deepEqual(sculta?.licenses, [{ expression: 'GPL-3.0-or-later' }]);
+    const tool = find(sbom, 'yt-dlp');
     assert.equal(tool?.version, pins.version);
     const asset = os === 'darwin' ? pins.darwinDesktop : pins[os];
     assert.deepEqual(tool?.hashes, [{ alg: 'SHA-256', content: asset.sha256 }]);

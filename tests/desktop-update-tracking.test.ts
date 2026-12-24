@@ -61,7 +61,7 @@ it('sends only bounded desktop update facts and consumes an install marker once 
   const unsafe = { type: 'prompt_failed', target: '0.2.0+alice', prompt: 'release', action: 'open',
     outcome: 'failure', error_category: 'other', debug: '/Users/alice https://invalid.test?private' } as const;
   report(unsafe);
-  report({ type: 'check_finished', trigger: 'manual', metadata_only: false, outcome: 'failure', error_category: 'network', target: unsafe.debug });
+  report({ type: 'check_finished', trigger: 'manual', metadata_only: false, outcome: 'failure', error_category: 'network', check_failure: 'proxy', target: unsafe.debug });
   report({ type: 'install_skipped', mode: 'startup', reason: 'already_attempted', target });
   await flush();
 
@@ -112,6 +112,7 @@ it('sends only bounded desktop update facts and consumes an install marker once 
   assert.equal(props[10].install_mode, 'quit');
   assert.equal(props[10].current_version, target);
   assert.equal(props[10].target_version, target);
+  assert.deepEqual(props.filter(p => p.check_failure).map(p => p.check_failure), ['proxy']);
   assert.equal(props[11].target_version, 'unknown');
   assert.equal(props[12].target_version, 'unknown');
   assert.equal(props[13].install_mode, 'startup');

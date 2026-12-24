@@ -1,19 +1,14 @@
 import type { VideoOrder, WorkflowJob } from '@shared/types';
 import type { Locale } from './index';
 
+import { formatProgress } from './job-progress';
+
 export function formatQueuedReason(
   job: Pick<WorkflowJob, 'queueReason' | 'queueAhead'> | undefined,
-  isZh: boolean,
+  locale: Locale,
 ): string {
-  if (job?.queueReason === 'video_slot') {
-    if (typeof job.queueAhead === 'number' && job.queueAhead > 0) {
-      return isZh
-        ? `等待视频并发位（前方 ${job.queueAhead} 个）`
-        : `Waiting for video slot (${job.queueAhead} ahead)`;
-    }
-    return isZh ? '等待视频并发位…' : 'Waiting for video slot…';
-  }
-  return isZh ? '排队等待中…' : 'Waiting in queue…';
+  if (job?.queueReason !== 'video_slot') return formatProgress('progress.queue', locale);
+  return formatProgress(job.queueAhead && job.queueAhead > 0 ? `progress.ahead:${job.queueAhead}` : 'progress.slot', locale);
 }
 
 const queueTranslations = {
@@ -137,7 +132,8 @@ const translations = {
     recoveryError: '取回失败',
     switchedEdit: (id: string) => `原订单（${id}）还没有结果。当前视频还没提交，重新下单可能会扣两次费用。`,
     newEdit: '用当前视频重新下单',
-    switchedPending: (id: string) => `原订单（${id}）还没有结果。当前设置还没提交，重新下单可能会扣两次费用。`,
+    switchedPending: (id: string) => id ? `原订单（${id}）还没有结果。当前设置还没提交，重新下单可能会扣两次费用。`
+      : '未收到任务号，请先核对原工作区的订单。重新下单可能会扣两次费用。',
     orderChanged: '视频订单已变化，未提交新订单。请核对后再操作。',
     checkOriginal: '查询原订单',
     confirmNewOnce: '重新下单',
@@ -174,7 +170,8 @@ const translations = {
     recoveryError: 'Recovery failed',
     switchedEdit: (id: string) => `The original order (${id}) is still pending. The current video hasn’t been submitted. Placing a new order may result in two charges.`,
     newEdit: 'Order with current video',
-    switchedPending: (id: string) => `The original order (${id}) is still pending. The current settings haven’t been submitted. Placing a new order may result in two charges.`,
+    switchedPending: (id: string) => id ? `The original order (${id}) is still pending. The current settings haven’t been submitted. Placing a new order may result in two charges.`
+      : 'No task ID was received. Check orders in the original workspace first. You may be charged twice if you place a new order.',
     orderChanged: 'The video order changed. No new order was placed. Check it and try again.',
     checkOriginal: 'Check original order',
     confirmNewOnce: 'Place a new order',
@@ -191,7 +188,8 @@ const switchCopy = {
   'ja-JP': {
     switchedEdit: (id: string) => `元の注文（${id}）はまだ結果が出ていません。現在の動画はまだ送信されていません。再注文すると二重に課金される可能性があります。`,
     newEdit: '現在の動画で再注文',
-    switchedPending: (id: string) => `元の注文（${id}）はまだ結果が出ていません。現在の設定ではまだ送信していません。再注文すると二重に課金される可能性があります。`,
+    switchedPending: (id: string) => id ? `元の注文（${id}）はまだ結果が出ていません。現在の設定ではまだ送信していません。再注文すると二重に課金される可能性があります。`
+      : 'タスク ID を受信できませんでした。元のワークスペースで注文を確認してください。再注文すると二重に課金される可能性があります。',
     orderChanged: '動画の注文が変わりました。新規注文は送信していません。確認してからやり直してください。',
     checkOriginal: '元の注文を確認',
     confirmNewOnce: '再注文する',
@@ -204,7 +202,8 @@ const switchCopy = {
   'ko-KR': {
     switchedEdit: (id: string) => `기존 주문(${id})의 결과가 아직 나오지 않았습니다. 현재 영상은 아직 제출되지 않았습니다. 다시 주문하면 요금이 두 번 청구될 수 있습니다.`,
     newEdit: '현재 동영상으로 다시 주문',
-    switchedPending: (id: string) => `기존 주문(${id})의 결과가 아직 나오지 않았습니다. 현재 설정으로는 아직 제출하지 않았습니다. 다시 주문하면 요금이 두 번 청구될 수 있습니다.`,
+    switchedPending: (id: string) => id ? `기존 주문(${id})의 결과가 아직 나오지 않았습니다. 현재 설정으로는 아직 제출하지 않았습니다. 다시 주문하면 요금이 두 번 청구될 수 있습니다.`
+      : '작업 ID를 받지 못했습니다. 먼저 기존 워크스페이스에서 주문을 확인하세요. 다시 주문하면 요금이 두 번 청구될 수 있습니다.',
     orderChanged: '영상 주문이 변경되었습니다. 새 주문은 넣지 않았습니다. 확인한 뒤 다시 시도하세요.',
     checkOriginal: '기존 주문 확인',
     confirmNewOnce: '다시 주문',
@@ -232,13 +231,14 @@ export function pendingOrderNotice(copy: typeof translations['en-US'], waitTimed
 const recoveryRoutes = {
   'openai-videos': true, 'ark-video': true, 'agnes-video': true, 'sync-lipsync': true,
   'runway-video': true, 'runway-reference': true, 'openrouter-reference': true,
-  'runway-video-upscale': true, 'openrouter-video-upscale': true,
+  'runway-video-upscale': true, 'openrouter-video-upscale': true, 'imagineart-video': true,
 } satisfies Record<NonNullable<VideoOrder['compatible']>['protocol'], boolean>;
 
 export function replacementConfirmation(copy: typeof videoOrders['en-US'], order: VideoOrder) {
   const channel = order.compatible;
   const recoverable = order.taskId?.trim() && (!channel ||
     (channel.providerId?.trim() && order.take?.modelId?.trim() && recoveryRoutes[channel.protocol] === true));
-  const message = copy.confirmNewOnceWarning(order.taskId) + (recoverable ? copy.recoverOriginal : '');
+  const message = order.taskId ? copy.confirmNewOnceWarning(order.taskId) + (recoverable ? copy.recoverOriginal : '')
+    : copy.switchedPending('');
   return [message, { title: copy.reorderTitle, confirmLabel: copy.confirmNewOnce, cancelLabel: copy.reorderCancel }] as const;
 }

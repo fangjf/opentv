@@ -393,8 +393,8 @@ export async function createDiagnosticsZip(
         ...(typeof options.subsystems.scultaAvailable === 'boolean'
           ? { scultaAvailable: options.subsystems.scultaAvailable }
           : {}),
-        ...(allowed(options.subsystems.scultaMode, ['native', 'npx', 'missing'])
-          ? { scultaMode: allowed(options.subsystems.scultaMode, ['native', 'npx', 'missing']) }
+        ...(allowed(options.subsystems.scultaMode, ['native', 'npx', 'bundled', 'missing'])
+          ? { scultaMode: allowed(options.subsystems.scultaMode, ['native', 'npx', 'bundled', 'missing']) }
           : {}),
         ...(allowed(options.subsystems.templatesSource, ['prism', 'cache', 'bundled', 'local', 'unknown'])
           ? { templatesSource: allowed(options.subsystems.templatesSource, ['prism', 'cache', 'bundled', 'local', 'unknown']) }

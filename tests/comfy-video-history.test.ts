@@ -23,7 +23,7 @@ function history(t: TestContext, files: File[]) {
   const outputs = Object.fromEntries(files.map(({ filename, type }, i) => [i, { images: [{ filename, type }] }]));
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     const { pathname, searchParams } = new URL(url);
-    if (pathname === '/object_info') return Response.json({});
+    if (pathname === '/object_info') return Response.json({ FreeVideoGenerate: {}, SaveVideo: {} });
     if (pathname === '/prompt') return Response.json({ prompt_id: 'job' });
     if (pathname === '/history/job') return Response.json({ job: { status: { completed: true }, outputs } });
     assert.equal(pathname, '/view');

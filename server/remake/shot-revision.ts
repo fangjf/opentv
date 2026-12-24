@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import * as z from 'zod';
 import { sceneSound } from '../../shared/scene-dialogue.ts';
 import { readProduction } from '../../shared/adapt-production.ts';
 import type { AdaptWorkflowResult } from '../../shared/remake-types.ts';

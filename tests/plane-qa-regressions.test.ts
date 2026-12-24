@@ -23,7 +23,7 @@ import {
   MissingProviderCredentialsError,
   ModelUnavailableError,
   NoAccountModelError,
-  ProviderService,
+  ProviderService, rawProcessEnv,
 } from '../server/providers/store.ts';
 import {
   NodeValidationError,
@@ -582,7 +582,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
       OPENTV_VELA_BIN: process.env.OPENTV_VELA_BIN,
       ATLASCLOUD_API_KEY: process.env.ATLASCLOUD_API_KEY,
       FAL_API_KEY: process.env.FAL_API_KEY,
-      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY,
+      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY, IMAGINE_API_KEY: rawProcessEnv().IMAGINE_API_KEY,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
       OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -728,7 +728,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
     process.env.OPENTV_VELA_BIN = path.join(tmpRoot, 'nonexistent-vela');
     delete process.env.ATLASCLOUD_API_KEY;
     delete process.env.FAL_API_KEY;
-    delete process.env.WAVESPEED_API_KEY;
+    delete process.env.WAVESPEED_API_KEY; delete rawProcessEnv().IMAGINE_API_KEY;
     delete process.env.OPENAI_API_KEY;
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.GEMINI_API_KEY;
@@ -829,7 +829,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
       OPENTV_VELA_BIN: process.env.OPENTV_VELA_BIN,
       ATLASCLOUD_API_KEY: process.env.ATLASCLOUD_API_KEY,
       FAL_API_KEY: process.env.FAL_API_KEY,
-      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY,
+      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY, IMAGINE_API_KEY: rawProcessEnv().IMAGINE_API_KEY,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
       OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -911,7 +911,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
     process.env.OPENTV_VELA_BIN = path.join(tmpRoot, 'nonexistent-vela');
     delete process.env.ATLASCLOUD_API_KEY;
     delete process.env.FAL_API_KEY;
-    delete process.env.WAVESPEED_API_KEY;
+    delete process.env.WAVESPEED_API_KEY; delete rawProcessEnv().IMAGINE_API_KEY;
     delete process.env.OPENAI_API_KEY;
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.GEMINI_API_KEY;
@@ -971,7 +971,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
       OPENTV_VELA_BIN: process.env.OPENTV_VELA_BIN,
       ATLASCLOUD_API_KEY: process.env.ATLASCLOUD_API_KEY,
       FAL_API_KEY: process.env.FAL_API_KEY,
-      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY,
+      WAVESPEED_API_KEY: process.env.WAVESPEED_API_KEY, IMAGINE_API_KEY: rawProcessEnv().IMAGINE_API_KEY,
       OPENAI_API_KEY: process.env.OPENAI_API_KEY,
       OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
@@ -996,7 +996,7 @@ describe('Plane QA Regression Suite (#7055, #7056, #7062, #7069, #7073)', () => 
     process.env.OPENTV_VELA_BIN = path.join(tmpRoot, 'nonexistent-vela');
     delete process.env.ATLASCLOUD_API_KEY;
     delete process.env.FAL_API_KEY;
-    delete process.env.WAVESPEED_API_KEY;
+    delete process.env.WAVESPEED_API_KEY; delete rawProcessEnv().IMAGINE_API_KEY;
     delete process.env.OPENAI_API_KEY;
     delete process.env.OPENROUTER_API_KEY;
     delete process.env.GEMINI_API_KEY;

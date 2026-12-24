@@ -9,12 +9,8 @@ import type {
   AgentErrorCode,
   AgentFileOperation,
   AgentFollowUpMode,
-  AgentMessagePhase,
-  AgentModelOption,
-  AgentPermissionMode,
-  AgentSessionState,
-  AgentToolEvent, AgentTurnActivity, AgentTurnFeedback,
-  AgentUsage,
+  AgentMessagePhase, AgentModelOption, AgentPermissionMode, AgentSessionState,
+  AgentToolEvent, AgentTurnActivity, AgentTurnFeedback, AgentUsage,
 } from './agent-types.ts';
 import type { LinkBilling } from './link-billing.ts';
 import type { NodeStylePresets } from './node-presets.ts';
@@ -179,6 +175,7 @@ export interface ScriptShot {
   durationSec: number;
   imageNodeId?: string;
   videoNodeId?: string;
+  visualBindingDetached?: true;
   audioNodeId?: string;
 }
 
@@ -409,6 +406,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   outputAssets?: AssetRef[];
   outputText?: string;
   lastJobId?: string;
+  batchWarning?: number;
   lastCostUsd?: number;
   lastDurationMs?: number;
   errorMessage?: string;
@@ -588,7 +586,7 @@ export type ProviderKind =
   | 'atlascloud' | 'runway'
   | 'openai-compatible'
   | 'fal'
-  | 'wavespeed'
+  | 'wavespeed' | 'imagineart'
   | 'local-video'
   | 'local-agent';
 
@@ -866,7 +864,7 @@ export interface AgentMessage {
 
 export type AgentExecutionMode = 'auto' | 'plan' | 'canvas-only';
 
-export interface AgentQueuedMessage {
+export interface AgentQueuedMessage extends Pick<UserSettingsConfig, 'locale'> {
   id: string;
   requestId: string;
   content: string;
@@ -947,6 +945,8 @@ export interface AgentSession {
 }
 
 export interface WorkflowJob {
+  nodeFailures?: import('./workflow-scope.ts').NodeFailure[];
+  batchWarning?: number;
   workflowJobId?: string;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;
@@ -1041,24 +1041,7 @@ export interface AppEvent {
   timestamp: string;
 }
 
-export interface ScultaStatus {
-  available: boolean;
-  mode: 'native' | 'npx' | 'missing';
-  binaryPath?: string;
-  version?: string;
-  npxAvailable: boolean;
-  hint?: string;
-}
-
-export interface ScultaPreset {
-  id: string;
-  name: string;
-  nameEn: string;
-  category: 'scene' | 'prop' | 'architecture';
-  description: string;
-  unit?: 'm' | 'mm';
-  code: string;
-}
+export type { ScultaStatus, ScultaPreset } from './sculta.ts';
 
 export interface ScultaBuildResult {
   glbAsset: AssetItem;

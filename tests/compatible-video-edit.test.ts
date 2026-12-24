@@ -9,7 +9,10 @@ import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { resolveMediaBinaries } from '../server/media/ffmpeg.ts';
 import { compatibleEditRequest, generateOpenAIVideo, validateCompatibleEdit } from '../server/providers/compatible-video.ts';
-import { collectConsumedNodeMediaRefs, validateCanvasNodeInputs, mediaHealthKey, NodeValidationError, validateCanvasNodeMediaHealth } from '../shared/node-validation.ts';
+import { resolveCanvasVideoMode, collectConsumedNodeMediaRefs, validateCanvasNodeInputs, mediaHealthKey, NodeValidationError, validateCanvasNodeMediaHealth } from '../shared/node-validation.ts';
+import { buildMediaEstimateRequest } from '../shared/media-estimate.ts';
+import { videoOrderInputKey } from '../shared/video-order-inputs.ts';
+import type { CanvasNode, ModelDescriptor } from '../shared/types.ts';
 import { captureRunInputs } from '../server/workflows/run-review.ts';
 import { reviewModel, reviewRow, videoChoices } from '../shared/run-review.ts';
 import { ProjectStore } from '../server/projects/store.ts';
@@ -472,6 +475,76 @@ test('mixed models still create videos from an implicit first frame', async t =>
   assert.equal(calls[0], baseUrl + '/videos');
   assert.ok(posts[0].has('input_reference'));
   assert.ok(!posts[0].has('video'));
+});
+
+function implicitEdit(model: string, providerId?: string): CanvasNode {
+  return { id: 'edit', type: 'video', position: { x: 0, y: 0 }, data: {
+    label: 'Snow', nodeType: 'video', status: 'idle', model, providerId, prompt: 'Snow', durationSec: 5, resolution: '720p',
+  } };
+}
+
+for (const [providerKind, id] of [
+  ['opendesign-account', 'opendesign:snow/video-to-video'], ['fal', 'fal:snow/video-to-video'],
+  ['wavespeed', 'wavespeed:snow/video-to-video'], ['local-video', 'local/snow/video-to-video'],
+  ['atlascloud', 'snow/video-to-video'], ['openai-compatible', 'studio/video-to-video'],
+] as const) {
+  test(providerKind + ' keeps implicit edit inputs, price and order identity without a catalog', async t => {
+    const node = implicitEdit(id);
+    const { service, root } = await setup(t);
+    const descriptor: ModelDescriptor = providerKind === 'openai-compatible'
+      ? (await service.resolveModel(id, 'video', providerId)).model
+      : { id, name: id, displayName: id, providerId: providerKind, providerKind, modality: 'video',
+          categories: ['VIDEO-TO-VIDEO'], supportedModes: ['video-to-video'], costTier: 'standard' };
+    assert.equal(resolveCanvasVideoMode(undefined, node), 'video-to-video');
+    assert.equal(validateCanvasNodeInputs(undefined, node, { models: [descriptor], completeCatalog: true })?.code, 'video_v2v_missing_video');
+    assert.equal(buildMediaEstimateRequest(node, descriptor), undefined);
+    const project = { aspectRatio: '9:16' as const, entities: [] };
+    const empty = videoOrderInputKey(project, undefined, node);
+    const source = { id: 'clip', kind: 'video' as const, relativePath: 'assets/clip.mp4', name: 'Clip', createdAt: '', durationSec: 3.2 };
+    node.data.inputAssets = [source];
+    assert.deepEqual(collectConsumedNodeMediaRefs(undefined, node).map(ref => ref.relativePath), [source.relativePath]);
+    assert.notEqual(videoOrderInputKey(project, undefined, node), empty);
+    assert.equal(buildMediaEstimateRequest(node, descriptor)?.inputVideoSeconds, 4);
+    const mediaHealth = { [mediaHealthKey('video', source.relativePath)]: {
+      kind: source.kind, relativePath: source.relativePath, reason: 'missing' as const,
+    } };
+    assert.equal(validateCanvasNodeMediaHealth(undefined, node, {
+      models: [descriptor], completeCatalog: true, mediaHealth,
+    })?.code, 'media_input_missing');
+
+    const store = new ProjectStore(root);
+    const { project: work, canvas } = await store.createProject({ name: 'Source retention' });
+    const clip = await store.saveAssetBuffer(work.id, { kind: 'video', filename: 'clip.mp4', buffer: video });
+    node.data.inputAssets = [clip];
+    await store.updateCanvas(work.id, canvas.id, { nodes: [node] });
+    const received: string[] = [];
+    const executor = new WorkflowExecutor(store, {
+      generateImage: () => assert.fail(), generateAudio: () => assert.fail(), generateText: () => assert.fail(),
+      async generateVideo(input) {
+        assert.equal(input.mode, 'video-to-video');
+        assert.ok(input.videoPath);
+        received.push(path.basename(input.videoPath));
+        return { model: id, outputs: [{ buffer: video, mimeType: 'video/mp4', filename: 'output.mp4' }] };
+      },
+    });
+    await executor.runNode(work.id, canvas.id, node.id);
+    assert.deepEqual(received, [path.basename(clip.relativePath)]);
+  });
+}
+
+test('only a known compatible channel with a complete catalog can rule out an implicit edit', async t => {
+  const { service } = await setup(t);
+  const models = await service.listModels({ providerId });
+  for (const pin of [undefined, providerId]) {
+    const node = implicitEdit(providerId + '/removed-video-to-video', pin);
+    assert.equal(resolveCanvasVideoMode(undefined, node), 'video-to-video');
+    assert.equal(validateCanvasNodeInputs(undefined, node, { models: [] })?.code, 'video_v2v_missing_video');
+    assert.equal(validateCanvasNodeInputs(undefined, node, { models })?.code, 'video_v2v_missing_video');
+    assert.equal(validateCanvasNodeInputs(undefined, node, { models, completeCatalog: true }), null);
+    assert.equal(resolveCanvasVideoMode(undefined, node, true, undefined, false, models), 'image-to-video');
+    node.data.mode = 'video-to-video';
+    assert.equal(validateCanvasNodeInputs(undefined, node, { models, completeCatalog: true })?.code, 'video_v2v_missing_video');
+  }
 });
 
 test('a video input, edit-like name and alias cannot authorize editing or silently submit creation', async t => {

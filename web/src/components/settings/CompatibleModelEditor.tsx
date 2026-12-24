@@ -1,3 +1,6 @@
+import { matchesCatalogId } from './byok';
+import { byok } from '../../i18n/byok';
+import { useAppStore } from '../../store/useAppStore';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { referenceProtocol } from '@shared/video-references';
@@ -30,6 +33,7 @@ interface Props {
 
 export function CompatibleModelEditor(props: Props) {
   const t = useI18n().modelDeclaration;
+  const copy = byok[useAppStore(state => state.locale)];
   const list = useId();
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState(props.initialId);
@@ -48,6 +52,9 @@ export function CompatibleModelEditor(props: Props) {
           value={value} onChange={e => setValue(e.target.value)} />
         <datalist id={list}>{Array.from(ids, key => <option key={key} value={key} />)}</datalist>
       </label>
+      {id && props.models.length > 0 && !Array.from(ids).some(key => matchesCatalogId(props.provider.baseUrl ?? '', key, id)) && (
+        <div role="status" className="otv-sc-connection">{copy.unlisted}</div>
+      )}
       <DeclarationFields {...props} key={id} id={id} />
     </div>
   );

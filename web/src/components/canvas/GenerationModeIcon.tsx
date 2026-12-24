@@ -1,3 +1,4 @@
+import RiEditLine from 'open-design-ui/icons/edit-line';
 import RiFilmLine from 'open-design-ui/icons/film-line';
 import RiHdLine from 'open-design-ui/icons/hd-line';
 import RiImageEditLine from 'open-design-ui/icons/image-edit-line';
@@ -13,7 +14,7 @@ import { VideoExtendIcon } from '@/components/common/ToolIcons';
 import type { NormalizedAudioMode, NormalizedImageMode, NormalizedVideoMode } from '@shared/node-validation';
 import { LipSyncIcon } from '@/components/common/LipSyncIcon';
 
-export type GenerationMode = NormalizedVideoMode | NormalizedImageMode | NormalizedAudioMode | 'chat' | 'director';
+export type GenerationMode = NormalizedVideoMode | NormalizedImageMode | NormalizedAudioMode | 'chat' | 'director' | 'manual';
 
 const modeIcons = {
   'text-to-video': RiText,
@@ -30,6 +31,7 @@ const modeIcons = {
   'text-to-music': RiMusic2Line,
   'text-to-sfx': RiRhythmLine,
   chat: RiText,
+  manual: RiEditLine,
   director: RiMegaphoneLine,
 } satisfies Record<GenerationMode, React.ComponentType<{ size: number }>>;
 

@@ -1,6 +1,6 @@
 import { runCommand as run } from '../child-processes.ts';
 import { createHash } from 'node:crypto';
-import { z } from 'zod';
+import * as z from 'zod';
 import type { CanvasDocument, CanvasNodeData } from '../../shared/types.ts';
 import { resolveMediaBinaries } from '../media/ffmpeg.ts';
 

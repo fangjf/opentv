@@ -22,7 +22,7 @@ export function mediaRequest(providers: ProviderConfig[], modality: string, mode
   const prefix = first && compatible(first) ? first : undefined;
   if (!providerId || !compatible(providerId)) {
     if (providerId && providerId !== 'atlascloud' && providerId !== 'opendesign-account' && !prefix) return;
-    if (findCuratedModel(raw)?.modality === modality || /^(local\/|opendesign:|fal:|wavespeed:)/.test(raw)) return;
+    if (findCuratedModel(raw)?.modality === modality || /^(local\/|opendesign:|fal:|wavespeed:|imagineart:)/.test(raw)) return;
   }
   return { model: raw, providerId, prefix };
 }

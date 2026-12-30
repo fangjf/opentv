@@ -1,12 +1,16 @@
+import { mkdir, writeFile } from '../projects/project-files.ts';
 import { BRAND } from '../../shared/brand.ts';
 import { projectArchiveExtension } from '../../shared/asset-drop.ts';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import type { AspectRatio, CanvasNode } from '../../shared/types.ts';
+import type { AgentFileOperation, AgentPlanEntry, AspectRatio, CanvasNode } from '../../shared/types.ts';
 import { previewToolResult } from './turn-progress.ts';
 import { storedAsset } from '../projects/asset-paths.ts';
 import { createLocalPathRedactor } from '../projects/archive.ts';
+import { CanvasRevisionConflictError } from '../projects/store.ts';
+import { diagnosticMessage, toolFailure } from '../mcp/tool-failure.ts';
+import type { TurnGuard } from './turn-guard.ts';
 import {
   callOpenTvMcpTool,
   listMcpToolSchemas,
@@ -25,7 +29,7 @@ const executionOrExport = new Set([
 // Confirmation is static per tool. A batch may replace the entire graph.
 const confirmTools = new Set([
   'opentv_run_node', 'opentv_run_workflow', 'opentv_cancel_job', 'opentv_stitch_video',
-  'opentv_export_project', 'opentv_extract_entities', 'opentv_batch_build_workflow',
+  'opentv_export_project', 'opentv_extract_entities', 'opentv_batch_build_workflow', 'opentv_extract_video_frame',
   'opentv_build_3d_sculta', 'opentv_render_3d_views', 'opentv_stage_update',
 ]);
 
@@ -274,6 +278,7 @@ async function toResult(
   };
   if (payload.isError) return { ...result, isError: true };
   if (canvasWrites.has(name) || (name === 'opentv_import_asset' && data.node)
+    || (name === 'opentv_extract_video_frame' && data.createdNodeId)
     || (name === 'opentv_extract_entities' && Array.isArray(data.createdNodes) && data.createdNodes.length)) {
     result.canvasChanged = true;
   }
@@ -391,4 +396,82 @@ export function createOpenTvAgentTools(deps: McpDeps): OpenTvAgentTool[] {
       },
     };
   });
+}
+
+const PI_EXTRA_NATIVE_TOOLS = new Set([
+  'update_plan', 'get_project_snapshot', 'create_canvas_node', 'update_canvas_node',
+  'create_story_entity', 'read_canvas_file', 'write_canvas_file', 'list_project_files',
+]);
+const PI_EXTRA_READ_ONLY_TOOLS = new Set(['get_project_snapshot', 'read_canvas_file', 'list_project_files']);
+
+export interface PiExtraToolsOptions {
+  specs: ReadonlyArray<{ function: { name: string; description: string; parameters: Record<string, unknown> } }>;
+  projectId: string;
+  projectDir: string;
+  signal: AbortSignal;
+  guard: TurnGuard;
+  executeNative: (
+    name: string,
+    args: Record<string, unknown>,
+    onOut: (out: { plan?: AgentPlanEntry[]; fileOps?: AgentFileOperation[] }) => void,
+    overwrite: boolean,
+  ) => Promise<unknown>;
+  onPlanUpdate: (plan: AgentPlanEntry[]) => void | Promise<void>;
+  onFileOp: (file: AgentFileOperation) => void;
+}
+
+export async function createPiExtraTools(opts: PiExtraToolsOptions): Promise<OpenTvAgentTool[]> {
+  const approvedScripts = new Map<string, string>();
+  const sanitize = await resultSanitizer(opts.projectDir);
+  const extraTools: OpenTvAgentTool[] = [];
+  for (const { function: spec } of opts.specs) {
+    if (!PI_EXTRA_NATIVE_TOOLS.has(spec.name)) continue;
+    const readOnly = PI_EXTRA_READ_ONLY_TOOLS.has(spec.name);
+    extraTools.push({
+      name: 'opentv_' + spec.name, parameters: spec.parameters, description: spec.description,
+      readOnly, needsConfirm: false,
+      prepare: spec.name !== 'write_canvas_file' ? undefined : async (args, ctx, callId) => {
+        const rel = String(args.relativePath || '');
+        const file = await canvasScriptPath(opts.projectDir, rel);
+        const exists = await stat(file).then(() => true, (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return false;
+        });
+        if (!exists && !ctx.askBeforeExecution) return true;
+        const toolName = 'opentv_write_canvas_file';
+        if (!ctx.authorized?.(toolName, args) && !await ctx.confirm({
+          toolName, title: 'Write canvas script', detail: rel,
+        })) return false;
+        if (exists) approvedScripts.set(callId, rel);
+        return true;
+      },
+      execute: async (raw, ctx) => {
+        const args = raw as Record<string, unknown>;
+        const id = ctx.callId ?? '';
+        const overwrite = approvedScripts.has(id) && approvedScripts.get(id) === args.relativePath;
+        approvedScripts.delete(id);
+        const execute = async (): Promise<OpenTvToolResult> => {
+          opts.signal.throwIfAborted();
+          let out: { plan?: AgentPlanEntry[]; fileOps?: AgentFileOperation[] } | undefined;
+          try {
+            const value = await opts.executeNative(spec.name, args, result => { out = result; }, overwrite);
+            if (out?.plan) await opts.onPlanUpdate(out.plan);
+            for (const file of out?.fileOps ?? []) opts.onFileOp(file);
+            ctx.recordResult?.(spec.name, value);
+            const visible = opts.guard.progress.onToolResult(spec.name, value, id);
+            const text = sanitize(JSON.stringify(visible)).slice(0, 24000);
+            return { content: [{ type: 'text' as const, text }] };
+          } catch (error) {
+            if (error instanceof CanvasRevisionConflictError) {
+              const text = sanitize(toolFailure(error, diagnosticMessage(error, true), {}).content.map(part => part.text).join('\n'));
+              return failure(text);
+            }
+            throw error;
+          }
+        };
+        return readOnly ? execute() : serializeWrite(opts.projectId, execute);
+      },
+    });
+  }
+  return extraTools;
 }

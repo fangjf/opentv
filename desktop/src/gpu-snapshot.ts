@@ -10,3 +10,9 @@ export function gpuSnapshot(features: object, basic: unknown) {
     }) : [],
   };
 }
+
+export function gpuContext(snapshot?: ReturnType<typeof gpuSnapshot>) {
+  const device = snapshot?.devices.find(item => item.active);
+  if (!device || ![device.vendorId, device.deviceId].every(id => Number.isInteger(id) && id >= 0 && id <= 0xffffffff)) return;
+  return { vendor_id: String(device.vendorId), id: String(device.deviceId), driver_version: device.driverVersion };
+}

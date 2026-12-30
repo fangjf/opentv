@@ -1,6 +1,6 @@
 import { endpoints } from './api-environment.ts';
 import { hasAnySelectedPreset } from './node-presets.ts';
-import type { AssetRef, CanvasDocument, CanvasNode, StoryEntity } from './types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, EditorTimelineClip, StoryEntity } from './types.ts';
 
 export type MediaInputKind = 'image' | 'video' | 'audio';
 
@@ -23,6 +23,10 @@ export interface MediaInputDiagnostic {
 
 export type MediaHealthMap = Readonly<Record<string, MediaInputDiagnostic>>;
 
+// Web clients supply a path-keyed report. Server-side preflight can also
+// resolve a diagnostic using the full reference, including its owner.
+export type MediaHealthSource = MediaHealthMap | ((ref: ConsumedMediaRef) => MediaInputDiagnostic | undefined);
+
 export interface ConsumedMediaRef {
   sourceProjectId?: string;
   kind: MediaInputKind;
@@ -31,7 +35,7 @@ export interface ConsumedMediaRef {
 }
 
 export function isLocalRelativeMediaPath(relativePath?: string): boolean {
-  const trimmed = relativePath?.trim() ?? '';
+  const trimmed = typeof relativePath === 'string' ? relativePath.trim() : '';
   if (!trimmed) return false;
   if (/^(?:https?:|data:|blob:)/i.test(trimmed)) return false;
   if (trimmed.startsWith('__planned_')) return false;
@@ -65,11 +69,35 @@ export function isTemplateMedia(ref: AssetRef): ref is AssetRef & { url: string;
     (url.hostname === 'storage.googleapis.com' && url.pathname.startsWith('/tablabs-453508-data-agent/'));
 }
 
+export type TimelineMediaRef = Pick<EditorTimelineClip,
+  'assetPath' | 'kind' | 'sourceNodeId' | 'sourceProjectId' | 'thumbnailUrl'>;
+
+// Only a persisted template output can authorize a download. Older audio clips
+// omit the URL, so accept a path-only match only when it identifies one source.
+export function timelineTemplateAsset(canvas: CanvasDocument | null | undefined, clip: TimelineMediaRef) {
+  if (!canvas || !clip || clip.sourceProjectId || typeof clip.assetPath !== 'string' ||
+      !clip.assetPath.startsWith('remote/') || (clip.kind !== 'video' && clip.kind !== 'audio')) return;
+  let found: AssetRef | undefined;
+  for (const node of canvas.nodes) {
+    if (clip.sourceNodeId && node.id !== clip.sourceNodeId) continue;
+    for (const ref of node.data.outputAssets ?? []) {
+      if (ref.relativePath !== clip.assetPath || ref.kind !== clip.kind ||
+          (clip.thumbnailUrl && ref.url !== clip.thumbnailUrl) || !isTemplateMedia(ref)) continue;
+      if (found && found.url !== ref.url) return;
+      found = ref;
+    }
+  }
+  return found;
+}
+
 // Leave finished sources in the graph so consumers validate the actual files,
 // never a placeholder for future generation. Explicit generation still runs.
 export function isWorkflowSource(canvas: Pick<CanvasDocument, 'nodes' | 'edges'>, { id, type, data }: CanvasNode) {
+  // A frame has a take for restore, but no generation step to replay.
+  const frame = type === 'image' && data.outputAssets?.[0]?.frameSource && data.takeHistory?.length === 1 &&
+    data.takeHistory[0].modelId === 'local:extracted-frame' && data.takeHistory[0].outputAssets?.[0]?.id === data.outputAssets[0].id;
   if (data.status !== 'completed' || data.prompt?.trim() || data.dialogueText?.trim() || data.mode ||
-      data.inputAssets?.length || data.takeHistory?.length || hasAnySelectedPreset(data.presets)) return false;
+      data.inputAssets?.length || (data.takeHistory?.length && !frame) || hasAnySelectedPreset(data.presets)) return false;
   const kind = type === 'editor' ? 'video' : type;
   const asset = data.outputAssets?.find(ref => ref.kind === kind && ref.relativePath?.trim());
   if (!asset) return false;

@@ -141,7 +141,7 @@ test('delayed IPC cannot release an old sidecar measurement after a grant', t =>
   assert.deepEqual(events, ['sidecar', 'desktop_stall']);
 });
 
-test('stackless stalls group by role and reason across launches without regrouping other errors', async t => {
+test('only renderer hangs retain stall grouping and window errors require a location', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'opentv-fingerprints-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const groups: unknown[] = [];
@@ -160,6 +160,10 @@ test('stackless stalls group by role and reason across launches without regroupi
     const reporter = start();
     reporter.capture('main', 'event_loop_stall', empty, id, false);
     reporter.capture('sidecar', 'event_loop_stall', empty, id, false);
+    reporter.capture('renderer', 'window_error', empty, id, false);
+    reporter.capture('renderer', 'window_error', {
+      name: 'Error', locations: [{ file: 'main.js', line: 1, column: 2 }],
+    }, id, false);
     reporter.capture('renderer', 'unresponsive', empty, id, false);
     await reporter.flush();
     reporter.end();
@@ -169,6 +173,6 @@ test('stackless stalls group by role and reason across launches without regroupi
   reporter.capture('main', 'unhandled_rejection', empty, 'JKLM-NPQR', false);
   reporter.capture('sidecar', 'unexpected_exit', empty, 'JKLM-NPQR', true);
   await reporter.flush();
-  const expected = [['main', 'event_loop_stall'], ['sidecar', 'event_loop_stall'], ['renderer', 'unresponsive']];
+  const expected = [undefined, ['renderer', 'unresponsive']];
   assert.deepEqual(groups, [...expected, ...expected, undefined, undefined]);
 });

@@ -1,12 +1,12 @@
+import type { CanvasGraph } from './canvas-groups.ts';
 import type { ModelPricing } from './model-pricing.ts';
 import type { AssetRef } from './asset-types.ts';
-import type { EditorSubtitleItem, SubtitleStyleKind } from './editor-subtitle.ts';
+import type { EditorSubtitleItem, ShotCaption, SubtitleStyleKind } from './editor-subtitle.ts';
 export type { EditorSubtitleItem, SubtitleStyleKind } from './editor-subtitle.ts';
 import type { TelemetryPreferences } from './telemetry-consent.ts';
 import type {
   AgentApproval, AgentChoiceCard, AgentChoiceCardResponse,
-  AgentDiscoveryKind,
-  AgentErrorCode,
+  AgentDiscoveryKind, AgentErrorCode,
   AgentFileOperation,
   AgentFollowUpMode,
   AgentMessagePhase, AgentModelOption, AgentPermissionMode, AgentSessionState,
@@ -153,11 +153,11 @@ export interface NodeTake {
   /** Only file-derived dimensions and durations are present on these outputs.
    * Older video outputs may instead contain the requested duration. */
   outputMetadataSource?: 'file';
-  upscaleNeedsReview?: true;
+  upscaleNeedsReview?: true; /** An expanded picture kept as the model returned it. */ originalMissing?: true;
   outputAssets?: AssetRef[];
 }
 
-export interface ScriptShot {
+export interface ScriptShot extends ShotCaption {
   handoff?: 'continue' | 'reverse' | 'reset';
   sceneId?: string;
   lines?: import('./scene-dialogue.ts').SceneLine[];
@@ -170,7 +170,6 @@ export interface ScriptShot {
   characters?: string[];
   visualPrompt: string;
   motionPrompt?: string;
-  dialogue?: string;
   sfxPrompt?: string;
   durationSec: number;
   imageNodeId?: string;
@@ -388,6 +387,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   height?: number;
   presets?: NodeStylePresets;
   scriptShots?: ScriptShot[];
+  storyIdea?: string; // A manual storyboard prompt that differs from this is its visual brief. See withStoryIdea.
   adaptContinuity?: {
     assetId: string;
     status: 'observed' | 'unavailable';
@@ -402,7 +402,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   };
   adaptFrameReview?: { key: string; frameId: string; status: 'clear' | 'hold' | 'unavailable'; correction?: string };
   inputAssets?: AssetRef[];
-  imageMask?: import('./image-mask.ts').ImageMask;
+  imageMask?: import('./image-mask.ts').ImageMask; imageExpand?: import('./image-expand.ts').ImageExpand;
   outputAssets?: AssetRef[];
   outputText?: string;
   lastJobId?: string;
@@ -456,13 +456,12 @@ export interface CanvasViewport {
   zoom: number;
 }
 
-export interface CanvasDocument {
+export type { CanvasGroup } from './canvas-groups.ts';
+export interface CanvasDocument extends CanvasGraph {
   schemaVersion?: number;
   id: string;
   projectId: string;
   name: string;
-  nodes: CanvasNode[];
-  edges: CanvasEdge[];
   viewport?: CanvasViewport;
   consistencyLock?: ConsistencyLock;
   revision?: string;
@@ -498,7 +497,7 @@ export interface WorkflowTemplateLocalization {
   tags?: string[];
 }
 
-export interface WorkflowTemplate {
+export interface WorkflowTemplate extends CanvasGraph {
   id: string;
   name: string;
   description: string;
@@ -531,8 +530,6 @@ export interface WorkflowTemplate {
   bundleBytes?: number;
   publicationId?: string;
   i18n?: Record<string, WorkflowTemplateLocalization>;
-  nodes: CanvasNode[];
-  edges: CanvasEdge[];
   createdAt: string;
   updatedAt?: string;
 }
@@ -627,8 +624,8 @@ export type ProviderConnectionErrorCode =
   | 'tls_error'
   | 'invalid_url'
   | 'network_unreachable';
-
 export interface ProviderTestResult {
+  missingVideoNodes?: string[];
   ok: boolean;
   message: string;
   errorCode?: ProviderConnectionErrorCode;
@@ -947,7 +944,7 @@ export interface AgentSession {
 export interface WorkflowJob {
   nodeFailures?: import('./workflow-scope.ts').NodeFailure[];
   batchWarning?: number;
-  workflowJobId?: string;
+  workflowJobId?: string; dispatched?: boolean;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;
   /** Monotonic executor update sequence so delayed HTTP poll snapshots never overwrite newer state transitions. */

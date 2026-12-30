@@ -10,6 +10,7 @@ import RiSearchLine from 'open-design-ui/icons/search-line';
 import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
 import { IconButton } from 'open-design-ui/icon-button';
+import { CreateSkillDialog } from './CreateSkillDialog';
 import { useSkillInstall } from './useSkillInstall';
 import { useNavigate } from 'react-router';
 import {
@@ -330,15 +331,13 @@ export function SkillsView() {
 
           {standalone ? (
             <>
+              <CreateSkillDialog categories={categoryOptions} onCreated={openDetail} />
               <Button
                 type="button"
                 variant="secondary"
                 size="md"
-                onClick={() => setImportOpen(true)}
-                data-testid="skills-import-btn"
-              >
-                {isZh ? '导入' : 'Import'}
-              </Button>
+                onClick={() => setImportOpen(true)} data-testid="skills-import-btn"
+              >{isZh ? '导入' : 'Import'}</Button>
               <Dropdown>
                 <DropdownTrigger
                   render={
@@ -824,7 +823,7 @@ export function SkillsView() {
                         />
                         <DropdownContent
                           container={detailDialogRef}
-                          placement="bottom-end"
+                          placement="bottom-end" positionMethod="fixed"
                           positionerClassName="otv-od-positioner"
                         >
                           <DropdownItem
@@ -911,9 +910,9 @@ export function SkillsView() {
             <div className="otv-skills-field">
               <span className="otv-skills-field-label">{isZh ? '分类' : 'Category'}</span>
               <SelectDropdown
-                value={importCategory}
-                options={categoryOptions}
+                value={importCategory} options={categoryOptions}
                 ariaLabel={isZh ? '分类' : 'Category'}
+                menuStyle={{ minWidth: 'var(--anchor-width)', maxWidth: 'var(--anchor-width)' }}
                 onValueChange={(v) => setImportCategory(v as SkillCategory)}
               />
             </div>

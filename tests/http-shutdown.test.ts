@@ -7,6 +7,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { httpShutdown } from '../server/http-shutdown.ts';
 import { hostedApiPrefix, standaloneApiPrefix } from '../shared/api-prefix.ts';
 import { pollJob } from '../web/src/api/job-poll.ts';
@@ -25,6 +26,41 @@ describe('HTTP shutdown', () => {
       jobLimits: { tempRoot: dir }, enableWatcher: false, writeRuntimeState: false,
     });
   }
+
+  it('counts accepted writes before job registration and rejects new API and MCP submissions until resumed', async t => {
+    const handle = await eventServer();
+    t.after(() => handle.close());
+    const accepted = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const update = handle.providers.updateUserSettings.bind(handle.providers);
+    t.mock.method(handle.providers, 'updateUserSettings', async (...args: Parameters<typeof update>) => {
+      accepted.resolve();
+      await release.promise;
+      return update(...args);
+    });
+    const patch = () => handle.app.request('/api/settings', {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"theme":"light"}',
+    });
+    const first = patch();
+    await accepted.promise;
+    try {
+      assert.equal(handle.quiesce('first', false), false);
+      assert.equal(handle.quiesce('confirmed', true), true);
+      assert.equal((await patch()).status, 503);
+    } finally {
+      release.resolve();
+    }
+    assert.equal((await first).status, 200);
+    handle.resume('confirmed');
+    assert.equal(handle.quiesce('next', false), true);
+    handle.resume('confirmed');
+    for (const path of ['/api/projects', '/api/opentv/projects', '/mcp']) {
+      assert.equal((await handle.app.request(path, { method: 'POST' })).status, 503);
+    }
+    assert.equal((await handle.app.request('/api/update-readiness')).status, 200);
+    handle.resume('next');
+    assert.equal((await patch()).status, 200);
+  });
 
   it('immediately releases an event subscription if the client already aborted', async () => {
     const handle = await eventServer();
@@ -202,13 +238,15 @@ describe('HTTP shutdown', () => {
     await closing;
   });
 
-  it('drains a paused media Range response', { timeout: 2500 }, async t => {
+  it('drains a paused media Range response', { timeout: 10_000 }, async t => {
     const handle = await eventServer();
+    t.after(() => handle.close());
     const { project } = await handle.store.createProject({ name: 'Range' });
     const asset = 'assets/videos/test.mp4';
     const file = await open(path.join(project.rootDir, asset), 'w');
     try { await file.truncate(32 * 1024 * 1024); } finally { await file.close(); }
     const { url } = await handle.listen();
+    const accepted = once(handle.server, 'request');
     const request = get(url + '/api/projects/' + project.id + '/assets/file?path=' + asset, {
       headers: { Range: 'bytes=0-' },
     });
@@ -216,7 +254,21 @@ describe('HTTP shutdown', () => {
     const [response] = await once(request, 'response');
     assert.equal(response.statusCode, 206);
     response.pause();
+    // The socket can still accept writes after pause(). Wait for a full
+    // read grace period without progress before timing stalled shutdown.
+    const [{ socket }, outgoing] = await accepted;
+    let written;
+    do {
+      written = socket.bytesWritten;
+      await delay(300, undefined, { signal: t.signal });
+    } while (socket.bytesWritten > written);
+    assert.equal(socket.destroyed, false);
+    assert.equal(outgoing.writableFinished, false);
+    const start = performance.now();
     await handle.close();
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed < 2500, `stalled shutdown took ${elapsed} ms`);
+    assert.equal(socket.destroyed, true);
   });
 
   it('drains reads waiting for PAC without losing a local save', { timeout: 2500 }, async t => {

@@ -1,4 +1,5 @@
 import { NodeValidationError } from '../../shared/node-validation.ts';
+import { frameImageLimitError } from '../../shared/video-frames.ts';
 import type { ProviderService, ResolveModelContext, VideoGenerationRequest } from './store.ts';
 import { syncDestination } from '../../shared/sync-lipsync.ts';
 import { modelMatchesMediaMode } from '../../shared/model-capabilities.ts';
@@ -6,7 +7,7 @@ import type { CanvasNode, CanvasNodeData, ProviderConfig, ProviderEndpointExpect
 import { compatibleCatalog } from '../../shared/compatible-capabilities.ts';
 import { compatibleVideoProtocol } from '../../shared/compatible-provider.ts';
 import { currentGeneration } from '../generation-tracking.ts';
-import { MissingProviderCredentialsError, ModelUnavailableError } from './errors.ts';
+import { ImageLimitError, MissingProviderCredentialsError, ModelUnavailableError } from './errors.ts';
 import { detectLocalVideoEngine } from './local-video.ts';
 import { providerH3Model } from './local-video-models.ts';
 import { LocalImageError, unavailableLocalImage } from './local-image.ts';
@@ -113,20 +114,28 @@ export function assertLipsyncAudioSupport(model: ModelDescriptor, provider: Prov
   }
 }
 
+export function assertFrameInputs(model: ModelDescriptor, provider: ProviderConfig, frames: ResolveModelContext['videoInputs']) {
+  if (provider.kind !== 'opendesign-account' || !frames?.image) return;
+  const message = frameImageLimitError(model, frames.image, frames.lastImage, frames.referenceImages);
+  if (message) throw new NodeValidationError(message, 'video_frame_reference_conflict');
+}
+
 // Count the payload before reading any files or marking a job as dispatched.
 // The frame inputs can also be present in the reference list.
 export function checkCompatibleLimits(model: ModelDescriptor, input: {
   image?: string | Buffer; lastImage?: string | Buffer; referenceImages?: (string | Buffer)[]; video?: string | Buffer;
 }) {
   const limits = model.compatible?.declared;
-  if (model.providerKind !== 'openai-compatible' || !limits) return;
+  if (model.providerKind !== 'openai-compatible') return;
+  // Discovery reports zero for a mode it does not support. Mode checks explain that better.
+  const maxImages = limits?.maxInputImages ?? (model.modality === 'video' && model.capabilities?.maxInputImages || undefined);
   const { image, lastImage, referenceImages = [], video } = input;
   const count = Number(!!image) + Number(!!lastImage) +
     referenceImages.filter(ref => ref !== image && ref !== lastImage).length;
-  if (limits.maxInputImages !== undefined && count > limits.maxInputImages) {
-    throw new ModelUnavailableError(model.id, `${model.id} supports at most ${limits.maxInputImages} input images.`);
+  if (maxImages !== undefined && count > maxImages) {
+    throw new ImageLimitError(model.id, `${model.id} supports at most ${maxImages} input images.`);
   }
-  if (video && limits.maxInputVideos === 0) {
+  if (video && limits?.maxInputVideos === 0) {
     throw new ModelUnavailableError(model.id, `${model.id} does not support input videos.`);
   }
 }

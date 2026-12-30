@@ -5,7 +5,8 @@ import { Readable } from 'node:stream';
 import type JSZip from 'jszip';
 import type { Entry, ZipFile } from 'yauzl';
 import { hostedApiPrefix, standaloneApiPrefix } from '../../shared/api-prefix.ts';
-import { isSafeRelativeAssetPath } from '../../shared/asset-urls.ts';
+import type { ProjectArchiveMode } from '../../shared/types.ts';
+import { type ArchiveAssetVisitor, collectSafePaths, resolvePaddedAsset } from './archive-output.ts';
 import { readDocument } from './archive-reader.ts';
 import { type ProjectStore, writeJsonAtomic } from './store.ts';
 
@@ -36,23 +37,18 @@ export function parseInteractiveArchiveStory(data: Buffer | string): Record<stri
   return parsed;
 }
 
-export function collectInteractiveReferencedPaths(story: Record<string, unknown>, out: Set<string>): void {
-  const add = (value: unknown) => {
-    if (typeof value === 'string' && isSafeRelativeAssetPath(value) && value.startsWith('assets/')) {
-      out.add(value);
-    }
-  };
-  add(story.coverAssetPath);
+function visitInteractiveAssets(story: Record<string, unknown>, add: ArchiveAssetVisitor): void {
+  add(story, 'coverAssetPath');
   if (Array.isArray(story.cast)) {
     for (const member of story.cast) {
-      if (isPlainRecord(member)) add(member.referenceAssetPath);
+      if (isPlainRecord(member)) add(member, 'referenceAssetPath');
     }
   }
   const addMedia = (media: unknown) => {
     if (!isPlainRecord(media)) return;
-    add(media.assetPath);
-    add(media.posterPath);
-    add(media.audioPath);
+    add(media, 'assetPath');
+    add(media, 'posterPath');
+    add(media, 'audioPath');
   };
   if (Array.isArray(story.nodes)) {
     for (const node of story.nodes) {
@@ -93,7 +89,7 @@ export function sanitizeInteractiveArchiveStory(story: Record<string, unknown>, 
 
 export async function collectInteractiveArchiveRecords(
   projectRoot: string,
-  lightweightReferencedPaths?: Set<string>,
+  addAsset?: ArchiveAssetVisitor,
   signal?: AbortSignal,
 ): Promise<Array<{ rel: string; story: Record<string, unknown> }>> {
   const interactiveDir = path.join(projectRoot, 'interactive');
@@ -111,29 +107,36 @@ export async function collectInteractiveArchiveRecords(
     const parsed = parseInteractiveArchiveStory(await readFile(path.join(interactiveDir, entry.name), { signal }));
     if (!parsed) continue;
     const cleaned = sanitizeInteractiveArchiveStory(parsed);
-    if (lightweightReferencedPaths) {
-      collectInteractiveReferencedPaths(cleaned, lightweightReferencedPaths);
+    if (addAsset) {
+      visitInteractiveAssets(cleaned, addAsset);
     }
     records.push({ rel, story: cleaned });
   }
   return records;
 }
 
-export async function addHiddenInteractivePosterFiles(
-  rootFolder: JSZip,
+export async function collectHiddenInteractivePosters(
   store: ProjectStore,
   projectId: string,
   records: Array<{ rel: string; story: Record<string, unknown> }>,
+  mode: ProjectArchiveMode,
   signal?: AbortSignal,
-): Promise<void> {
-  if (!records.length) return;
+): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  if (!records.length) return files;
   const referenced = new Set<string>();
   for (const record of records) {
-    collectInteractiveReferencedPaths(record.story, referenced);
+    visitInteractiveAssets(record.story, collectSafePaths(referenced));
   }
-  for (const rel of referenced) {
+  for (const raw of referenced) {
     signal?.throwIfAborted();
-    if (!rel.startsWith('assets/interactive/') || rootFolder.file(rel)) continue;
+    const rel = mode === 'lightweight' && raw !== raw.trim()
+      ? await resolvePaddedAsset(store, projectId, raw).catch(() => {
+          // fail-open: skip unresolvable padded poster reference during archive export.
+          return undefined;
+        })
+      : raw;
+    if (!rel || !rel.startsWith('assets/interactive/')) continue;
     if (/^assets\/\.template-media(?:\/|$)/i.test(rel)) continue;
     const base = path.posix.basename(rel);
     if (!base.startsWith('.') || base === '.DS_Store') continue;
@@ -147,7 +150,22 @@ export async function addHiddenInteractivePosterFiles(
       return null;
     });
     if (!info?.isFile()) continue;
-    rootFolder.file(rel, Readable.from((async function* () {
+    files.set(rel, abs);
+  }
+  return files;
+}
+
+export function addHiddenInteractivePosterFiles(
+  rootFolder: JSZip,
+  hiddenPosters: ReadonlyMap<string, string>,
+  assetTargets?: ReadonlyMap<string, string>,
+  signal?: AbortSignal,
+): void {
+  for (const [rel, abs] of hiddenPosters) {
+    signal?.throwIfAborted();
+    const target = assetTargets?.get(rel) ?? rel;
+    if (rootFolder.file(target)) continue;
+    rootFolder.file(target, Readable.from((async function* () {
       yield* createReadStream(abs, { signal });
     })(), { objectMode: false }));
   }

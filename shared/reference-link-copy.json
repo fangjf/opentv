@@ -1,4 +1,16 @@
 {
+  "video_ref_unfilled_slots": {
+    "zh-CN": "OPENTV_LOCAL_H3_WORKFLOW 中的输入槽比参考图多。请补充参考图或删除多余的输入槽，保留从 {{REF_IMAGE_1}} 开始的连续编号。",
+    "en-US": "OPENTV_LOCAL_H3_WORKFLOW has more slots than reference images. Add reference images or remove extra slots, keeping consecutive numbers from {{REF_IMAGE_1}}.",
+    "ja-JP": "OPENTV_LOCAL_H3_WORKFLOW の入力欄が参照画像の数を超えています。参照画像を追加するか、余分な入力欄を削除し、{{REF_IMAGE_1}} からの連番を維持してください。",
+    "ko-KR": "OPENTV_LOCAL_H3_WORKFLOW의 입력 슬롯이 참조 이미지보다 많습니다. 참조 이미지를 추가하거나 남는 슬롯을 삭제하고 {{REF_IMAGE_1}}부터 번호가 이어지도록 하세요."
+  },
+  "video_ref_slot_limit": {
+    "zh-CN": "请在 OPENTV_LOCAL_H3_WORKFLOW 中为每张参考图设置一个输入槽，从 {{REF_IMAGE_1}} 开始连续编号。",
+    "en-US": "OPENTV_LOCAL_H3_WORKFLOW needs one slot per reference image, numbered from {{REF_IMAGE_1}} without gaps.",
+    "ja-JP": "OPENTV_LOCAL_H3_WORKFLOW で参照画像ごとに入力欄を用意し、{{REF_IMAGE_1}} から順に連番を付けてください。",
+    "ko-KR": "OPENTV_LOCAL_H3_WORKFLOW에서 참조 이미지마다 입력 슬롯을 하나씩 만들고 {{REF_IMAGE_1}}부터 빠짐없이 번호를 매기세요."
+  },
   "video_ref_local": {
     "zh-CN": "本地音视频会编码后发送给该渠道，每个最多 5 MB；也可以填写公网 HTTPS 链接。",
     "en-US": "Local clips are encoded and sent to this channel, up to 5 MB each. You can also use public HTTPS links.",

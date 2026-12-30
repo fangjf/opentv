@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { getClientConfigs } from '../server/mcp/http.ts';
 import { lookup, parseConfig } from '../server/agent-models/engine/patch.ts';
 import { bootstrapDetectedMcpHosts, inspectMcpHostStatuses, shouldAutoConnectMcpOnStartup, setupMcpHost, SUPPORTED_MCP_HOSTS, syncInstalledMcpHosts, uninstallMcpHost } from '../server/mcp/hosts.ts';
 
@@ -120,6 +121,7 @@ test('generic host handoffs use the managed launcher for authenticated Studio wi
   assert.equal(result.transport, 'stdio');
   assert.ok(result.agentRegistration && 'args' in result.agentRegistration.transport);
   assert.deepEqual(result.agentRegistration.transport.args, [result.launcherPath]);
+  assert.match(result.notes.join(' '), /\/mcp-hub/);
   assert.ok(!JSON.stringify(result).includes(session.token));
   const custom = await setupMcpHost({ ...options, endpoint: 'http://localhost:42000/mcp' });
   assert.equal(custom.transport, 'http');
@@ -203,4 +205,125 @@ test('HTTP host status checks the active profile, including legacy ports and sam
     assert.match(rotated[host].reason ?? '', /authorization/i);
     assert.ok(!JSON.stringify(rotated[host]).includes('fixture-'));
   }
+});
+
+test('manual client snippets honor the inspected launcher and only their own HTTP override', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio client settings '));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { home: path.join(root, 'custom home'), projectsDir: root, env: { HOME: root, USERPROFILE: root } };
+  const origin = 'http://127.0.0.1:41730';
+  const session = { endpoint: origin + '/mcp', token: 'fixture-session' };
+  const endpoint = 'http://127.0.0.1:42000/mcp';
+  const studio = async () => {
+    const report = await inspectMcpHostStatuses({ ...options, session });
+    return getClientConfigs(origin, process.cwd(), [], session, report);
+  };
+  const setup = await setupMcpHost({ ...options, host: 'workbuddy' });
+  const initial = await studio();
+  assert.equal(initial.managedLauncherPath, setup.launcherPath);
+  const buddy = initial.clients.find(client => client.hostId === 'workbuddy')!;
+  assert.deepEqual(JSON.parse(buddy.stdioConfigText).mcpServers.opentv.args, [setup.launcherPath]);
+  assert.equal(JSON.parse(buddy.httpConfigText).mcpServers.opentv.url, session.endpoint);
+
+  await setupMcpHost({ ...options, host: 'workbuddy', transport: 'http', endpoint });
+  const current = await studio();
+  const http = current.clients.find(client => client.hostId === 'workbuddy')!;
+  assert.deepEqual(JSON.parse(http.httpConfigText).mcpServers.opentv, { type: 'http', url: endpoint });
+  assert.ok(http.httpSetupCommand.endsWith('--endpoint ' + JSON.stringify(endpoint)));
+  assert.equal(current.endpoint, session.endpoint);
+  const dsh = current.clients.find(client => client.hostId === 'dsh')!;
+  const entry = JSON.parse(dsh.httpConfigText).mcpServers.opentv;
+  assert.equal(entry.url, session.endpoint);
+  assert.equal(entry.headers.Authorization, 'Bearer ' + session.token);
+  assert.equal(entry.toolCallTimeoutMs, 1200000);
+
+  await setupMcpHost({ ...options, host: 'workbuddy' });
+  const reset = (await studio()).clients.find(client => client.hostId === 'workbuddy')!;
+  assert.equal(reset.httpConfigText, buddy.httpConfigText);
+  await setupMcpHost({ ...options, host: 'workbuddy', transport: 'http', studioEndpoint: endpoint });
+  const automatic = (await studio()).clients.find(client => client.hostId === 'workbuddy')!;
+  assert.equal(automatic.httpConfigText, buddy.httpConfigText);
+});
+
+test('a record from before endpoints were marked as chosen follows the port Studio uses now', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-upgrade-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { home: root, projectsDir: root, env: { HOME: root, USERPROFILE: root }, transport: 'http' as const };
+  const old = 'http://127.0.0.1:44227/mcp';
+  const session = { endpoint: 'http://127.0.0.1:46725/mcp', token: 'fixture-session' };
+  for (const host of ['workbuddy', 'cursor']) await setupMcpHost({ ...options, host, endpoint: old });
+  const entries = async () => {
+    const report = await inspectMcpHostStatuses({ ...options, session });
+    const { clients } = getClientConfigs('http://127.0.0.1:46725', process.cwd(), [], session, report);
+    return ['workbuddy', 'cursor'].map(host => {
+      const client = clients.find(item => item.hostId === host)!;
+      return { ...JSON.parse(client.httpConfigText).mcpServers.opentv, command: client.httpSetupCommand };
+    });
+  };
+  for (const entry of await entries()) {
+    assert.equal(entry.url, old);
+    assert.equal(entry.headers, undefined, 'the session must not reach another server');
+  }
+
+  // Older versions stored a port that Studio picked itself in exactly the same way.
+  const statePath = path.join(root, 'install-state.json');
+  const state = JSON.parse(await readFile(statePath, 'utf8'));
+  for (const host of ['workbuddy', 'cursor']) {
+    assert.equal(state.hosts[host].desktopEndpoint, 'custom');
+    delete state.hosts[host].chosenEndpoint;
+  }
+  await writeFile(statePath, JSON.stringify(state));
+  for (const entry of await entries()) {
+    assert.equal(entry.url, session.endpoint);
+    assert.equal(entry.headers.Authorization, 'Bearer ' + session.token);
+    assert.doesNotMatch(entry.command, /44227/);
+  }
+
+  await setupMcpHost({ ...options, host: 'workbuddy', endpoint: '  ' });
+  assert.equal((await entries())[0].url, session.endpoint, 'a blank endpoint is no choice');
+});
+
+test('an entry that Studio adopts by itself is no chosen endpoint', async t => {
+  const root = await mkdtemp(path.join(tmpdir(), 'studio-adopt-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const env = { HOME: root, USERPROFILE: root };
+  const old = 'http://127.0.0.1:44621/mcp';
+  await mkdir(path.join(root, '.cursor'));
+  await writeFile(path.join(root, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: { opentv: { url: old } } }));
+  const options = { home: path.join(root, 'home'), projectsDir: root, env };
+  const adopted = await bootstrapDetectedMcpHosts({ ...options, endpoint: old, installSkills: false });
+  assert.ok(adopted.connectedHosts.includes('cursor'), JSON.stringify(adopted));
+  const clients = getClientConfigs('http://127.0.0.1:45631', process.cwd(), [], undefined, await inspectMcpHostStatuses(options)).clients;
+  const cursor = clients.find(client => client.hostId === 'cursor')!;
+  assert.equal(JSON.parse(cursor.httpConfigText).mcpServers.opentv.url, 'http://127.0.0.1:45631/mcp');
+});
+
+test('custom handoffs explain how to connect when Studio cannot see the same setup', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'custom-handoff-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const options = { host: 'workbuddy', home, projectsDir: home, env: { HOME: home, USERPROFILE: home } };
+  const stdio = await setupMcpHost(options);
+  assert.match(stdio.notes.join(' '), /OPENTV_HOME/);
+  assert.match(stdio.notes.join(' '), /agentRegistration\.transport/);
+  const http = await setupMcpHost({ ...options, transport: 'http', endpoint: 'http://localhost:42000/mcp' });
+  assert.match(http.notes.join(' '), /agentRegistration\.transport\.url/);
+});
+
+test('a custom endpoint never overrides an externally edited entry or exposes URL credentials', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'studio-external-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const options = { home, projectsDir: home, env: { HOME: home, USERPROFILE: home }, transport: 'http' as const };
+  const configFile = path.join(home, 'cursor.json');
+  const custom = 'http://localhost:42000/mcp';
+  await setupMcpHost({ ...options, host: 'cursor', configFile, endpoint: custom });
+  const studio = async () => getClientConfigs('http://127.0.0.1:41730', process.cwd(), [], undefined,
+    await inspectMcpHostStatuses(options));
+  const cursor = (await studio()).clients.find(c => c.hostId === 'cursor')!;
+  assert.equal(JSON.parse(cursor.httpConfigText).mcpServers.opentv.url, custom);
+  const edited = JSON.stringify({ mcpServers: { opentv: { url: 'http://localhost:42424/mcp' } } });
+  await writeFile(configFile, edited);
+  await setupMcpHost({ ...options, host: 'workbuddy', endpoint: custom + '?token=fixture-private' });
+  const clients = await studio();
+  assert.doesNotMatch(JSON.stringify(clients), /fixture-private|:42000|:42424/);
+  assert.equal(await readFile(configFile, 'utf8'), edited);
 });

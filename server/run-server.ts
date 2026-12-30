@@ -9,7 +9,9 @@ export function runServer(startServer: typeof import('./index.ts').startServer, 
   const startupLog = sidecarStartupLog(process);
   const prepared = startupLog?.begin('environment');
   const desktop = prepareDesktopEnvironment(env);
+  const proxyWaited = startupLog?.begin('proxy_wait');
   const initialProxy = installDesktopNetwork(process);
+  if (proxyWaited) void initialProxy?.then(proxyWaited);
   monitorDesktopFaults();
   const embedded = env.OPENTV_HOST === 'dsh' && !desktop;
   // A DSH panel does not own the desktop's discovery file or installed hosts.
@@ -31,7 +33,40 @@ export function runServer(startServer: typeof import('./index.ts').startServer, 
         process.exit(0);
       });
       if (desktopShutdown && process.connected) {
-        process.on('message', message => { void desktopRequest(handle.port, message, handle.apiToken); });
+        // Only the current pause can be renewed. Lost resume messages cannot
+        // keep a live server read-only once the desktop stops its 1.5s heartbeat.
+        let lease: { id: string; timer: NodeJS.Timeout } | undefined;
+        process.on('message', message => {
+          if (message && typeof message === 'object' && 'id' in message && typeof message.id === 'string' && 'type' in message) {
+            const { type, id } = message;
+            if (type === 'opentv:renew') {
+              if (lease?.id === id) lease.timer.refresh();
+              return;
+            }
+            if (type === 'opentv:resume') {
+              if (lease?.id === id) {
+                clearTimeout(lease.timer);
+                lease = undefined;
+              }
+              handle.resume(id);
+              process.send?.({ type, id }, error => { if (error) console.warn('Sidecar resume acknowledgement failed'); });
+              return;
+            }
+            if (type === 'opentv:quiesce') {
+              const idle = handle.quiesce(id, 'interrupt' in message && message.interrupt === true);
+              if (idle) {
+                clearTimeout(lease?.timer);
+                lease = { id, timer: setTimeout(() => {
+                  lease = undefined;
+                  handle.resume(id);
+                }, 6000).unref() };
+              }
+              process.send?.({ type, id, idle }, error => { if (error) desktopShutdown(); });
+              return;
+            }
+          }
+          void desktopRequest(handle.port, message, handle.apiToken);
+        });
       }
       if (desktopShutdown) announceDesktopReady(handle.url, desktopShutdown, handle.apiToken, startupLog);
       else if (embedded) announceEmbeddedReady(env, handle.url);

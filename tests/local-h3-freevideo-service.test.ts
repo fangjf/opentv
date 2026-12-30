@@ -21,6 +21,10 @@ const SYNTHETIC_PNG = Buffer.from([
   0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
 
+// Each picture travels as its own upload; a reference that repeats a frame reuses that frame's file.
+const SYNTHETIC_LAST_PNG = Buffer.concat([SYNTHETIC_PNG, Buffer.from([0x01])]);
+const SYNTHETIC_REFERENCE_PNG = Buffer.concat([SYNTHETIC_PNG, Buffer.from([0x02])]);
+
 const PROMPT_ID = 'fv-prompt-1';
 const IMAGE_JOB_ID = 'fv-image-1';
 const IMAGE_TOKEN = 'synthetic-image-token';
@@ -157,8 +161,8 @@ describe('FreeVideo 0.7+ page service generation', () => {
       model: 'local/minimax-h3-fl2va',
       prompt: 'Neon rain alley, heroine turns toward camera',
       image: SYNTHETIC_PNG,
-      lastImage: SYNTHETIC_PNG,
-      referenceImages: [SYNTHETIC_PNG],
+      lastImage: SYNTHETIC_LAST_PNG,
+      referenceImages: [SYNTHETIC_REFERENCE_PNG],
       duration: 5,
       aspectRatio: '16:9',
       resolution: '720p',

@@ -3,6 +3,8 @@ param(
   [string]$Action, [string]$Root, [string]$Installer, [string]$Report, [int]$Sidecar,
   [ValidateSet('HKCU','HKLM')][string]$Scope = 'HKCU',
   [ValidateSet('Clean','DeepLink','Update','MissingOwner')][string]$Fixture = 'Clean',
+  [ValidateSet('Transient','Persistent')][string]$ExecutableLock,
+  [switch]$ReadOnlyExecutable,
   [ValidateRange(0, 15000)][int]$CleanupTimeoutMs = 15000
 )
 $ErrorActionPreference = 'Stop'
@@ -142,6 +144,18 @@ function Assert-Installed {
     if (!$apps.Count) { Write-Warning 'Get-StartApps has not indexed the shortcut' }
   }
 }
+function Wait-LockTestUninstaller($Process, $Record) {
+  if ($Process.WaitForExit(15000)) { return }
+  $Record.lockTimeout = $true
+  # Target only the process tree of the copy started by this test.
+  try {
+    if (!$Process.HasExited) { $Process.Kill($true) }
+  } catch {
+    if (!$Process.HasExited) { Write-Warning "Failed to stop uninstaller tree: $_" }
+  }
+  if (!$Process.WaitForExit(5000)) { throw 'Uninstaller exceeded lock test deadline and did not stop' }
+  throw 'Uninstaller exceeded lock test deadline'
+}
 if ($Action -eq 'Preflight') { Assert-Clean; return }
 # Opt-in only. Run each case on a fresh VM snapshot with the same elevated user.
 if ($Action -eq 'Migrate') {
@@ -199,6 +213,13 @@ if ($Action -in 'Window','Close') {
   return
 }
 
+if ($ExecutableLock -or $ReadOnlyExecutable) {
+  if ($Action -ne 'Uninstall' -or $env:OPENTV_DISPOSABLE_USER -ne '1') {
+    throw 'Executable tests require Uninstall on a disposable Windows user'
+  }
+  Assert-Installed
+  Assert-Protocols $exe HKCU
+}
 if ($Action -eq 'Rollback' -and $env:OPENTV_DISPOSABLE_USER -ne '1') {
   throw 'Rollback requires a disposable Windows user'
 }
@@ -238,7 +259,34 @@ try {
     if ($Action -eq 'Rollback') {
       $lock = [IO.File]::Open((Join-Path $Root 'resources/app.asar'), 'Open', 'Read', 'Read')
     }
-    $process = Start-Process -FilePath $Installer -ArgumentList $argsLine -Wait -PassThru
+    if ($ReadOnlyExecutable) {
+      (Get-Item -LiteralPath $exe).IsReadOnly = $true
+      $attributes = [IO.File]::GetAttributes($exe)
+      if (!($attributes -band [IO.FileAttributes]::ReadOnly)) { throw 'Failed to set read-only attribute' }
+      $record.readOnlyExecutable = $true
+    }
+    if ($ExecutableLock) {
+      # Allow cleanup-cli to run, but deny FILE_SHARE_DELETE. Start the hold
+      # interval on the first failed delete so slow startup cannot hide a bug.
+      $record.executableLock = $ExecutableLock
+      $lock = [IO.File]::Open($exe, 'Open', 'Read', 'ReadWrite')
+      $process = Start-Process -FilePath $Installer -ArgumentList $argsLine -PassThru
+      $timer = [Diagnostics.Stopwatch]::StartNew()
+      while (!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 45) {
+        $stages = Get-ChildItem -LiteralPath $dir -Filter '*.opentv-stage' |
+          ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName }
+        if ('executable-busy' -in $stages) { break }
+        Start-Sleep -Milliseconds 50
+      }
+      if ($ExecutableLock -eq 'Transient') {
+        Start-Sleep -Seconds 3
+        $lock.Dispose()
+        $lock = $null
+      }
+      Wait-LockTestUninstaller $process $record
+    } else {
+      $process = Start-Process -FilePath $Installer -ArgumentList $argsLine -Wait -PassThru
+    }
     $record.exit = $process.ExitCode
   } finally {
     if ($lock) { $lock.Dispose() }
@@ -247,7 +295,15 @@ try {
     if ($record.exit -ne 2) { throw "Expected NSIS Abort (2), got $($record.exit)" }
     Assert-Protocols $exe HKCU
   } elseif ($record.exit -ne 0) { throw "NSIS $Action failed with exit $($record.exit)" }
-  if ($Action -eq 'Uninstall') {
+  if ($ExecutableLock -eq 'Persistent') {
+    # Only this explicit fixture expects builder's known leftover. The normal
+    # smoke test still requires a completely clean installation directory.
+    $failures = [Collections.Generic.List[string]]::new()
+    $record.residue = @(Get-Residue $failures -IncludeFiles)
+    if ($failures.Count -or ($record.residue -join ',') -ne 'install-directory,install-directory/OpenTV.exe') {
+      throw "Expected only the locked executable, found $($record.residue -join ', ')"
+    }
+  } elseif ($Action -eq 'Uninstall') {
     $record.updaterCache = Test-Path (Join-Path $env:LOCALAPPDATA '@opentvdesktop-updater\installer.exe')
     $record.pending = Test-Path (Join-Path $env:LOCALAPPDATA '@opentvdesktop-updater\pending')
     $record.launcher = Test-Path (Join-Path $env:USERPROFILE '.opentv\run-mcp.mjs')
@@ -258,9 +314,21 @@ try {
 } finally {
   $record.stages = @(Get-ChildItem -LiteralPath $dir -Filter '*.opentv-stage' -ErrorAction SilentlyContinue |
     Sort-Object LastWriteTime | ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName } |
-    Where-Object { $_ -match '^(install-init|installed|uninstall-init|uninstalled)$' })
+    Where-Object { $_ -match '^(install-init|installed|uninstall-init|uninstalled|executable-busy|executable-delete-timeout)$' })
   $record | ConvertTo-Json -Compress | Add-Content -LiteralPath $log
-  if ($created) { Remove-Item -LiteralPath $dir -Recurse -Force }
+  if ($created) {
+    try { Remove-Item -LiteralPath $dir -Recurse -Force } catch {
+      if (!$record.lockTimeout) { throw }
+      Write-Warning "Temporary directory cleanup after lock timeout failed: $_"
+    }
+  }
+}
+if ($ExecutableLock -and 'executable-busy' -notin $record.stages) { throw 'Lock was not exercised' }
+if ($ExecutableLock -eq 'Persistent' -and 'executable-delete-timeout' -notin $record.stages) {
+  throw 'Expected the bounded executable delete to time out'
+}
+if (($ExecutableLock -eq 'Transient' -or ($ReadOnlyExecutable -and !$ExecutableLock)) -and 'executable-delete-timeout' -in $record.stages) {
+  throw 'Unexpected executable delete timeout'
 }
 if ($Action -eq 'Rollback') {
   if ('uninstall-init' -notin $record.stages -or 'uninstalled' -in $record.stages) {

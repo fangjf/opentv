@@ -17,6 +17,21 @@ export interface OrbOffset {
   dy: number;
 }
 
+/** Parses the committed `data-orb-offset` attribute back into its pixel translation. */
+export function parseOrbOffset(raw: string | null | undefined): OrbOffset {
+  if (!raw) return { dx: 0, dy: 0 };
+  const [dx, dy] = raw.split(',').map(Number);
+  return Number.isFinite(dx) && Number.isFinite(dy) ? { dx, dy } : { dx: 0, dy: 0 };
+}
+
+/** Recovers the orb's unscaled CSS dock rect by undoing the committed DOM offset and any hover scale. */
+export function computeOrbBaseRect(orbRect: OrbRect, orbSize: number, committed: OrbOffset): OrbRect {
+  const cx = (orbRect.left + orbRect.right) / 2 + committed.dx;
+  const cy = (orbRect.top + orbRect.bottom) / 2 + committed.dy;
+  const size = orbSize || (orbRect.right - orbRect.left);
+  return { left: cx - size / 2, right: cx + size / 2, top: cy - size / 2, bottom: cy + size / 2 };
+}
+
 export interface OrbPlacementInput {
   /** Orb rect at its CSS default dock (no offset applied). */
   base: OrbRect;

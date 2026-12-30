@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { resolveMediaBinaries, stitchClips, videoEncoderArgs, type StitchOptions } from '../server/media/ffmpeg.ts';
+import { probeMedia, resolveMediaBinaries, stitchClips, videoEncoderArgs, type StitchOptions } from '../server/media/ffmpeg.ts';
 
 const exec = promisify(execFile);
 const { ffmpeg, ffprobe } = await resolveMediaBinaries();
@@ -43,13 +43,14 @@ test('clip audio and transitions stay aligned with the picture',
       const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
       const peak = (from: number, to: number) =>
         samples.subarray(from * rate, to * rate).reduce((max, sample) => Math.max(max, Math.abs(sample)), 0);
-      return { frames: Number(frames), peak, outputPath };
+      return { frames: Number(frames), peak, samples, outputPath };
     };
 
     await t.test('added music keeps every frame and plays to the end', async () => {
       const clips = [{ path: short }];
       const plain = await render('short', { clips });
       const { frames, peak } = await render('short-music', { clips, audioTracks });
+      assert.equal(plain.frames, 3 * fps);
       assert.equal(frames, plain.frames);
       assert.ok(peak(2.8, 2.95) > 1000);
     });
@@ -156,6 +157,92 @@ test('clip audio and transitions stay aligned with the picture',
         '-vf', 'scale=2:1:flags=area', '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
       ], { encoding: 'buffer' });
       assert.ok(Math.abs(halves[0] - halves[1]) > 150, 'both clips must be visible during the wipe');
+    });
+
+    await t.test('fractional trims keep the final cut and sound on the cumulative timeline', async () => {
+      const trims = Array.from({ length: 10 }, () => ({
+        path: full, muted: true, trimStartSec: 0.1, trimEndSec: 0.9, brightness: -1, transitionIn: 'wipeleft',
+      }));
+      const { frames, samples, outputPath } = await render('fractional', {
+        clips: [...trims, { path: full, trimEndSec: 1, brightness: 1 }],
+      });
+      const { stdout: pixels } = await exec(ffmpeg!, [
+        '-v', 'error', '-i', outputPath, '-vf', 'scale=1:1:flags=area',
+        '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
+      ], { encoding: 'buffer' });
+      const cutFrame = pixels.findIndex(value => value > 200);
+      const onset = samples.findIndex(sample => Math.abs(sample) > 1000) / rate;
+      const { durationSec } = await probeMedia(outputPath);
+      const timing = `cut ${cutFrame / fps}s, audio ${onset}s, duration ${durationSec}s (${frames} frames)`;
+      assert.ok(Math.abs(cutFrame - 8 * fps) <= 1, timing);
+      assert.ok(Math.abs(onset - 8) <= 1 / fps, timing);
+      assert.ok(Math.abs(frames - 9 * fps) <= 1, timing);
+      assert.ok(Math.abs(durationSec - 9) <= 1 / fps, timing);
+    });
+
+    await t.test('a trim keeps the whole selection when the video starts after the sound', async () => {
+      for (const offset of [0.25, 1]) {
+        const delayed = path.join(root, `delayed-${offset}.mp4`);
+        // Only the last quarter second before the end of the selection is white.
+        await exec(ffmpeg!, [
+          '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=4',
+          '-itsoffset', String(offset), '-f', 'lavfi', '-i',
+          `color=black:s=${width}x${height}:r=${fps}:d=2,drawbox=color=white:t=fill:enable='gte(t,1.75)'`,
+          '-map', '1:v', '-map', '0:a', ...await videoEncoderArgs(ffmpeg!, width, height, fps),
+          '-pix_fmt', 'yuv420p', '-c:a', 'aac', delayed,
+        ]);
+        const trimEndSec = offset + 2;
+        for (const muted of [true, false]) {
+          const { frames, outputPath } = await render(`delayed-${offset}-${muted}`, {
+            clips: [{ path: delayed, trimStartSec: trimEndSec - 1, trimEndSec, muted }],
+          });
+          assert.equal(frames, fps);
+          const { stdout: pixels } = await exec(ffmpeg!, [
+            '-v', 'error', '-i', outputPath, '-vf', 'scale=1:1:flags=area', '-pix_fmt', 'gray', '-f', 'rawvideo', '-',
+          ], { encoding: 'buffer' });
+          assert.ok(Math.abs(pixels.findIndex(value => value > 200) - 18) <= 1, `white from ${pixels.findIndex(value => value > 200)}`);
+          assert.ok(pixels[fps - 1] > 200, 'the last selected frame must be kept');
+        }
+      }
+    });
+
+    await t.test('selected sound past the last frame is kept, and the next clip starts after it', async () => {
+      for (const tail of [0.125, 0.5, 2]) {
+        const input = await source(`tail-${tail}`, 1, 1 + tail);
+        const { durationSec } = await probeMedia(input);
+        const { frames, peak, outputPath } = await render(`tail-${tail}-export`, {
+          clips: [{ path: input, trimStartSec: 0, trimEndSec: durationSec }, { path: full, muted: true, trimEndSec: 1 }],
+        });
+        assert.ok(peak(1.02, 1 + tail - 0.02) > 1000, `the ${tail}s of sound after the picture must play`);
+        assert.ok(peak(1 + tail + 0.1, 1.9 + tail) < 50);
+        assert.ok(Math.abs(frames - Math.round((2 + tail) * fps)) <= 1, `${frames} frames`);
+        const { durationSec: exported } = await probeMedia(outputPath);
+        assert.ok(Math.abs(exported - 2 - tail) <= 2 / fps, `${exported}s`);
+      }
+    });
+
+    await t.test('sound that starts late and outlasts the picture does not move the next clip', async () => {
+      const late = path.join(root, 'late.mp4');
+      await exec(ffmpeg!, [
+        '-v', 'error', '-f', 'lavfi', '-i', `color=black:s=${width}x${height}:r=${fps}:d=2`,
+        '-itsoffset', '0.5', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2.5',
+        '-map', '0:v', '-map', '1:a', ...await videoEncoderArgs(ffmpeg!, width, height, fps),
+        '-pix_fmt', 'yuv420p', '-c:a', 'aac', late,
+      ]);
+      const { durationSec } = await probeMedia(late);
+      for (const speed of [1, 2]) {
+        const clip = { path: late, trimStartSec: 0, trimEndSec: durationSec, speed };
+        const { peak, outputPath } = await render(`late-${speed}`, {
+          clips: [clip, clip, { path: full, muted: true, trimEndSec: 1 }],
+        });
+        for (const start of [0, 3 / speed]) {
+          assert.ok(peak(start + 0.1, start + 0.4 / speed) < 50, 'the sound must keep its delay');
+          assert.ok(peak(start + 0.6 / speed, start + 0.9 / speed) > 1000);
+          assert.ok(peak(start + 2.2 / speed, start + 2.9 / speed) > 1000);
+        }
+        const { durationSec: exported } = await probeMedia(outputPath);
+        assert.ok(Math.abs(exported - 6 / speed - 1) <= 2 / fps, `${exported}s`);
+      }
     });
 
     await t.test('a trim past the end of the sound still mixes', async () => {

@@ -28,13 +28,13 @@ const mp4 = execFileSync((await resolveMediaBinaries()).ffmpeg!, [
   '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', '-',
 ]);
 
-async function setup(t: TestContext, baseUrl = cn, responses: Response[] = []) {
+async function setup(t: TestContext, baseUrl = cn, responses: Response[] = [], apiBase = baseUrl) {
   const root = await mkdtemp(join(tmpdir(), 'opentv-agnes-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const service = new ProviderService(join(root, 'config.json'));
   const calls: Array<{ url: string; method: string; auth: string | null; body?: unknown }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit = {}) => {
-    if (String(url) === baseUrl + '/models') {
+    if (String(url) === apiBase + '/models') {
       const ids = [model, flash, preview, 'agnes-image-2.5-flash', 'agnes-3.0-flash', 'video-chat', model + '-other'];
       return Response.json({ data: ids.map(id => ({ id })) });
     }
@@ -57,8 +57,10 @@ test('identifies only documented Agnes video IDs on the official catalog', async
   assert.deepEqual(rows[0].supportedModes, ['text-to-video']);
 });
 
-async function checkCanvasRun(t: TestContext, baseUrl: string) {
-  const { service, root, calls } = await setup(t, baseUrl, [queued(), done(), new Response(mp4)]);
+async function checkCanvasRun(t: TestContext, baseUrl: string, apiBase = baseUrl) {
+  const { service, root, calls } = await setup(t, baseUrl, [queued(), done(), new Response(mp4)], apiBase);
+  const rows = await service.listModels({ providerId, refresh: true });
+  assert.equal(rows.find(row => row.id === model)?.compatible?.protocol, 'agnes-video');
   const store = new ProjectStore(root);
   const { project, canvas } = await store.createProject({ name: 'Coast' });
   const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: {
@@ -67,7 +69,7 @@ async function checkCanvasRun(t: TestContext, baseUrl: string) {
   const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
   await executor.runNode(project.id, canvas.id, node.id, { requiredProviderId: providerId });
   assert.deepEqual(calls.map(c => [c.method, c.url, c.auth]), [
-    ['POST', baseUrl + '/videos', 'Bearer ' + key],
+    ['POST', apiBase + '/videos', 'Bearer ' + key],
     ['GET', new URL(baseUrl).origin + '/agnesapi?video_id=video%2F1&model_name=' + model, 'Bearer ' + key],
     ['GET', file, null],
   ]);
@@ -80,6 +82,8 @@ async function checkCanvasRun(t: TestContext, baseUrl: string) {
 }
 
 for (const endpoint of [cn, international]) {
+  const origin = new URL(endpoint).origin;
+  test(`sync and generation use the v1 API when configured with ${origin}`, t => checkCanvasRun(t, origin, endpoint));
   test(`canvas polls by video_id at ${endpoint} and saves the MP4 without forwarding the key`, t => checkCanvasRun(t, endpoint));
 }
 

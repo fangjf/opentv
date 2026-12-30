@@ -101,12 +101,13 @@ test('native script tools accept a linked parent but refuse a linked project roo
   await assert.rejects(readFile(path.join(dir, 'assets/scripts/new.md')), { code: 'ENOENT' });
 });
 
-test('all 37 project tools execute in process against a session project', async t => {
+test('all project tools execute in process against a session project', async t => {
   const { deps, ctx, tool, tools, root } = await fixture(t);
   const { projectStore, providers } = deps;
   t.mock.method(providers, 'listProviders', async () => []);
   t.mock.method(providers, 'getAccountStatus', async () => null);
   t.mock.method(providers, 'listModels', async () => []);
+  t.mock.method(providers, 'listModelsWithWarnings', async () => ({ models: [], warnings: [] }));
   t.mock.method(providers, 'generateText', async () => ({
     content: JSON.stringify({ entities: [{ name: 'June', kind: 'character', description: 'Lead' }] }),
   }));
@@ -148,6 +149,7 @@ test('all 37 project tools execute in process against a session project', async 
   await call('create_canvas', { name: 'Other tab' }, true);
   await call('list_canvases');
   assert.equal((await call('get_canvas')).canvas.id, ctx.canvasId);
+  assert.equal((await call('validate_canvas')).valid, true);
   const nodeId = (await call('add_node', { type: 'text', prompt: 'story' }, true)).node.id;
   await call('update_node', { nodeId, label: 'Edited' }, true);
   assert.equal((await call('get_node', { nodeId })).node.data.label, 'Edited');
@@ -163,6 +165,10 @@ test('all 37 project tools execute in process against a session project', async 
   await call('list_jobs');
   assert.equal((await call('cancel_job', { jobId })).cancelled, false);
   await call('list_assets');
+  t.mock.method(OPENTV_MCP_TOOL_MAP.get('opentv_extract_video_frame')!, 'handler',
+    async (args: Record<string, unknown>) => ({ asset: image, createdNodeId: args.createCanvasNode === false ? undefined : 'frame' }));
+  await call('extract_video_frame', { nodeId, target: 'last' }, true);
+  await call('extract_video_frame', { nodeId, target: 'first', createCanvasNode: false });
   await call('import_asset', { assetRelativePath: image.relativePath });
   await call('import_asset', { assetRelativePath: image.relativePath, createNode: true }, true);
   assert.equal((await call('inspect_media', { relativePath: image.relativePath })).ok, true);
@@ -206,7 +212,7 @@ test('all 37 project tools execute in process against a session project', async 
   const interactiveExport = await call('interactive_export', { storyId: story.id, format: 'zip' });
   assert.match(interactiveExport.relativePath, /^exports\/[\w.-]+\.zip$/);
   assert.deepEqual(deps.state, {});
-  assert.equal(passed.size, 37);
+  assert.equal(passed.size, 39);
   assert.deepEqual(passed, new Set(tools.map(tool => tool.name)));
 });
 
@@ -257,7 +263,7 @@ test('schemas hide session IDs, retain native capabilities and leave MCP frozen'
     ['projectId', 'clipPaths']);
   assert.deepEqual(tools.filter(t => t.needsConfirm).map(t => t.name.slice(7)).sort(), [
     'batch_build_workflow', 'build_3d_sculta', 'cancel_job', 'delete_node', 'disconnect_nodes', 'export_project',
-    'extract_entities', 'render_3d_views', 'run_node', 'run_workflow', 'stage_update', 'stitch_video',
+    'extract_entities', 'extract_video_frame', 'render_3d_views', 'run_node', 'run_workflow', 'stage_update', 'stitch_video',
   ]);
 });
 

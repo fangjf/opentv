@@ -1,7 +1,7 @@
 import { videoUpscaleProtocol } from '../../shared/video-upscale.ts';
 import { runwayModel, runwayVideoModel, runwayProviderId, runwayUrl, usesRunway } from '../../shared/runway.ts';
 import type { ProviderGatewayLike } from '../workflows/executor.ts';
-import { validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
+import { assertVideoReferenceCount, preflightVideoReferenceCount, shouldCheckVideoReferences, validateVideoRequest, type VideoGenerationRequest } from './video-request.ts';
 export type { VideoGenerationRequest } from './video-request.ts';
 import type { NodeModelValidationContext, WorkflowVideoInput } from '../workflows/execution-provider.ts';
 import { isSpeechRequest } from './compatible-speech.ts';
@@ -28,7 +28,7 @@ import { compatibleMediaFallback, isArkMediaModel, isArkProvider, missingArkKey,
 import { isMusicTrack, supportsCompatibleMusic } from './compatible-music.ts';
 import { compatibleSfxDefault } from './compatible-sfx.ts';
 import { accountModality, missingAccountModelMessage, requiresSpecializedModel } from '../../shared/account-models.ts';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from '../projects/project-files.ts';
 import path from 'node:path';
 import { appendTextPath } from './text-url.ts';
 import { initializeLocale } from './initial-locale.ts';
@@ -118,15 +118,17 @@ import { implicitVideoModel, matchMedia, mediaRequest, missingMediaModel, reques
 import { DEFAULT_FAL_QUEUE_URL, falCatalogUrl, generateFalMedia, listFalModels } from './fal.ts';
 import { LOCAL_CODING_AGENT_PROVIDER_ID, parseLocalCodingAgentId } from '../../shared/local-agent-models.ts';
 import type { VideoOrderUpdate } from './media-recovery.ts';
-import { preflightSyncVideo, confirmedSyncRequest, assertLipsyncAudioSupport, canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, endpointChanged, isConfigured, localFallback, pinnedCompatibleVideo, sanitizeProviderForClient, withDefaultKey } from './provider-support.ts';
+import { preflightSyncVideo, confirmedSyncRequest, assertFrameInputs, assertLipsyncAudioSupport, canResolveCompatibleVideo, checkCompatibleLimits, checkProviderSupport, endpointChanged, isConfigured, localFallback, pinnedCompatibleVideo, sanitizeProviderForClient, withDefaultKey } from './provider-support.ts';
 import { localH3Model, routedH3Model } from './local-video-models.ts';
+import { saveLocalMedia } from './local-media-save.ts';
 import { unavailableLocalImage } from './local-image.ts';
 import { localFailure } from './local-diagnostics.ts';
 import { generateLocalAgentText } from './local-agent-text.ts';
 import {
   DEFAULT_LOCAL_H3_URL, detectLocalVideoEngine, generateLocalImage, generateLocalVideo,
-  listLocalVideoModelsLive, preflightLocalImage, testLocalVideoConnection,
+  listLocalVideoModels, listLocalVideoModelsLive, localSeed, testLocalVideoConnection,
 } from './local-video.ts';
+import { prepareLocalImageRequest, preflightLocalImageRequest } from './local-image-request.ts';
 import {
   clearOpenDesignCaches, withWorkflowAccount, hasWorkflowAccount,
   generateOpenDesignAudio, generateOpenDesignImage, generateOpenDesignText, generateOpenDesignVideo,
@@ -257,7 +259,7 @@ export interface MediaGenerationResult {
   providerId: string;
   predictionId?: string;
   estimatedCostUsd?: number;
-  outputs: MediaAssetBuffer[];
+  outputs: MediaAssetBuffer[]; leftOutMovie?: boolean; // see isExtraMovie
 }
 
 export { MissingProviderCredentialsError, ModelUnavailableError };
@@ -1179,7 +1181,7 @@ export class ProviderService {
     return logoutOpenDesign();
   }
 
-  async testProvider(id: string, input: ProviderTestInput = {}): Promise<ProviderTestResult> {
+  async testProvider(id: string, input: ProviderTestInput = {}, signal?: AbortSignal): Promise<ProviderTestResult> {
     const providers = await this.loadInternalProviders();
     const provider = providers.find((p) => p.id === id);
     if (!provider) return { ok: false, message: `Provider "${id}" not found.` };
@@ -1247,7 +1249,7 @@ export class ProviderService {
           ...provider,
           ...(testBaseUrl ? { baseUrl: testBaseUrl } : {}),
           ...(testApiKey !== undefined ? { apiKey: testApiKey } : {}),
-        });
+        }, undefined, signal);
       }
       const baseUrl = input.baseUrl?.trim() ?? provider.baseUrl;
       const changed = provider.kind === 'fal' ? falCatalogUrl(baseUrl) !== falCatalogUrl(provider.baseUrl) : baseUrl !== provider.baseUrl;
@@ -1451,7 +1453,7 @@ export class ProviderService {
         }
         if (p.kind === 'local-video') {
           if (opts.modality === 'text' || opts.modality === 'audio') return [];
-          return listLocalVideoModelsLive(p, opts.signal);
+          return opts.refresh ? listLocalVideoModelsLive(p, opts.signal) : listLocalVideoModels(p);
         }
         return [];
       }),
@@ -2697,9 +2699,13 @@ export class ProviderService {
     checkMaskDestination(provider, model, req.resolvedMask);
     if (provider.kind === 'runway') return (await import('./runway.ts')).upscale(req, provider, this.configPath);
     if (req.upscaleReview) throw new NodeValidationError('Runway provider changed.');
-    req = { ...req, referenceImages: withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths) };
+    const references = withConsistencyImages(model, provider, req.referenceImages, req.consistencyImagePaths);
+    if (references?.length) assertImageReferenceSupport(model, provider, req.mode);
+    const local = provider.kind === 'local-video'
+      ? await prepareLocalImageRequest(provider, model.id, req, references)
+      : undefined;
+    req = { ...req, referenceImages: local ? local.referenceImages : references };
     checkCompatibleLimits(model, req);
-    if (req.referenceImages?.length) assertImageReferenceSupport(model, provider, req.mode);
     // ImagineArt inputs are checked against the model catalog before the
     // dispatch hook, so an unsupported request never consumes a receipt.
     if (provider.kind === 'imagineart') await validateImagineArtImage(provider, model, req);
@@ -2847,21 +2853,15 @@ export class ProviderService {
 
     if (provider.kind === 'imagineart') return generateImagineArtImage(provider, model, req, saveOutputIfRequested);
 
-    if (provider.kind === 'local-video') {
-      const res = await generateLocalImage({
-        baseUrl: provider.baseUrl, apiKey: provider.apiKey, notes: provider.notes,
-        model: model.id, prompt: req.prompt, aspectRatio: req.aspectRatio, resolution: req.resolution,
-        referenceImages: req.referenceImages, signal: req.signal,
-        beforeDispatch: req.beforeDispatch, onProgress: req.onProgress,
-      });
-      const outputs = await saveOutputIfRequested(res.outputs, req.saveToPath);
-      return {
+    if (local) {
+      const res = await generateLocalImage(local);
+      return saveLocalMedia({
+        imageEdited: Boolean(local.referenceImages?.length),
         modelId: model.id,
         providerId: provider.id,
-        predictionId: res.predictionId,
+        ...res,
         estimatedCostUsd: 0,
-        outputs,
-      };
+      }, req.saveToPath);
     }
 
     throw new Error(`Provider "${provider.id}" does not support image generation.`);
@@ -2913,9 +2913,7 @@ export class ProviderService {
       throw new NodeValidationError('Ref2VA requires a reference image.', 'video_ref_missing_image');
     }
     const singleInput = provider.kind === 'fal' || provider.kind === 'wavespeed' || engine === 'sglang';
-    if (referenceOnly && (singleInput || engine === 'comfyui' || engine === 'freevideo') && (req.referenceImages?.length ?? 0) > 1) {
-      throw new Error('当前视频通道仅支持一张参考图，请移除多余图片或切换到支持多参考图的通道。');
-    }
+    assertVideoReferenceCount(provider, videoMode, req.referenceImages?.length ?? 0);
     const image = referenceOnly && singleInput ? req.referenceImages?.[0] ?? (engine ? req.image : undefined) : req.image;
     if (singleInput) currentGeneration()?.frames(!!image, engine === 'sglang' && !!req.lastImage);
     if (provider.kind === 'imagineart') await validateImagineArtVideo(provider, model, req, image);
@@ -3068,31 +3066,27 @@ export class ProviderService {
     if (provider.kind === 'imagineart') return generateImagineArtVideo(provider, model, req, image, saveOutputIfRequested, this.compatibleVideoTasks);
 
     if (provider.kind === 'local-video') {
+      let cleanup: (() => Promise<void>) | undefined;
       const res = await generateLocalVideo({
+        deferCleanup: req.saveToPath ? release => { cleanup = release; } : undefined,
         beforeDispatch: req.beforeDispatch,
         baseUrl: provider.baseUrl || DEFAULT_LOCAL_H3_URL,
         apiKey: provider.apiKey,
         notes: provider.notes,
-        model: model.id,
-        prompt: req.prompt,
+        model: model.id, mode: videoMode, prompt: req.prompt,
+        negativePrompt: typeof req.extraParams?.negative_prompt === 'string' ? req.extraParams.negative_prompt : undefined,
         image,
         lastImage: req.lastImage,
         referenceImages: req.referenceImages,
         duration: req.duration,
-        resolution: req.resolution,
-        aspectRatio: req.aspectRatio,
-        seed: typeof req.extraParams?.seed === 'number' ? req.extraParams.seed : undefined,
+        resolution: req.resolution, aspectRatio: req.aspectRatio,
+        seed: localSeed(req.extraParams?.seed),
         signal: req.signal,
         onProgress: req.onProgress,
       });
-      const outputs = await saveOutputIfRequested(res.outputs, req.saveToPath);
-      return {
-        modelId: model.id,
-        providerId: provider.id,
-        predictionId: res.predictionId,
-        estimatedCostUsd: 0,
-        outputs,
-      };
+      return saveLocalMedia({
+        ...res, modelId: model.id, providerId: provider.id, estimatedCostUsd: 0,
+      }, req.saveToPath, cleanup);
     }
 
     throw new Error(`Provider "${provider.id}" does not support video generation.`);
@@ -3393,9 +3387,8 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         const resolveBinding = async () => {
           const binding = await service.resolveModel(rawModel || undefined, modality, data.providerId, signal,
             type === 'video' ? { ...context, nodeMode: data.mode ?? '' } : context);
-          if (type === 'image' && context.hasReferenceImages) {
-            assertImageReferenceSupport(binding.model, binding.provider, context.mode);
-          }
+          assertFrameInputs(binding.model, binding.provider, context.videoInputs);
+          if (type === 'image' && context.hasReferenceImages) assertImageReferenceSupport(binding.model, binding.provider, context.mode);
           return binding;
         };
         // Direct inputs must be checked before any upstream dispatch, even on bare catalog IDs.
@@ -3412,10 +3405,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
           checkMaskDestination(binding.provider, binding.model, context.resolvedMask);
           const paths = withConsistencyImages(binding.model, binding.provider, context.imagePaths, context.consistencyImagePaths);
           if (workflowPreflight && binding.provider.kind === 'local-video' && binding.model.id === 'local/minimax-h3-image') {
-            const edit = Boolean(context.hasReferenceImages || paths?.length);
-            const probe = JSON.stringify(['local-image', binding.provider.id, edit]);
-            if (!checked.has(probe)) await preflightLocalImage(binding.provider, edit, signal);
-            checked.add(probe);
+            await preflightLocalImageRequest(binding.provider, binding.model.id, context, paths?.length ?? 0, checked, signal);
           } else if (binding.provider.kind === 'openai-compatible') {
             if (context.missingImageInput) throw new ModelUnavailableError(binding.model.id, 'Missing source image. 请检查原图文件或先生成上游图片。');
             const params = { ...data, aspectRatio: context.aspectRatio ?? data.aspectRatio };
@@ -3431,9 +3421,13 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
         const checkVideoSpecs = modeLower !== 'upscale' && (data.durationSec !== undefined || data.resolution);
         const inputs = context.videoInputs;
         const mixed = context.referenceReview || hasReferenceMedia(inputs?.references);
-        if (type === 'video' && (mixed || (rawModel && checkVideoSpecs) || (checkCompatible &&
-            (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
+        const checkRefs = context.mode === 'reference-to-video' && inputs &&
+          shouldCheckVideoReferences(providers, rawModel, data.providerId, inputs.referenceImages.length);
+        const checkFrames = inputs?.image;
+        if (type === 'video' && (checkRefs || mixed || checkFrames || (rawModel && checkVideoSpecs) ||
+            (checkCompatible && (rawModel || data.providerId || inputs?.image || inputs?.lastImage || inputs?.referenceImages.length || inputs?.video)))) {
           const { model, provider } = await resolveBinding().catch(error => videoBindingError(error, data, compatibleProviders));
+          if (checkRefs) await preflightVideoReferenceCount(model, provider, data, inputs.referenceImages.length);
           if (mixed || referenceProtocol(model.compatible?.protocol)) {
             const { preflightReferences } = await import('./reference-inputs.ts');
             await preflightReferences(model, provider, data, context, workflowPreflight, signal);
@@ -3451,7 +3445,7 @@ export function createWorkflowProviderAdapter(service: ProviderService = getProv
               continue;
             }
             assertCompatibleFrameMode(model, {
-              mode: context.mode, aspectRatio: data.aspectRatio ?? context.aspectRatio,
+              ...inputs, mode: context.mode, aspectRatio: data.aspectRatio ?? context.aspectRatio,
               frameIssue: context.frameIssue ?? (inputs ? undefined : explicitFrameIssue(data.inputAssets?.filter(a => a.kind === 'image') ?? [])),
             });
           }

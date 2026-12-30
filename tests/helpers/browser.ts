@@ -9,7 +9,7 @@ import { OPENTV_PRISM_PUBLIC_ORIGIN } from '../../shared/prism-templates.ts';
 // node:test runs each file in a fresh process. Keep the browser's home and
 // profile alive across fixture teardown, including after an unexpected disconnect.
 const baseEnv = { ...process.env };
-export const browserTestConfig = { executablePath: baseEnv.CHROME_PATH, screenshots: baseEnv.OPENTV_SCREENSHOTS, path: baseEnv.PATH };
+export const browserTestConfig = { executablePath: baseEnv.CHROME_PATH, screenshots: baseEnv.OPENTV_SCREENSHOTS, path: baseEnv.PATH ?? baseEnv.Path };
 const homes = new Set<string>();
 const artifacts = process.env.OPENTV_TEST_ARTIFACTS;
 const captureAll = process.env.OPENTV_TEST_SCREENSHOTS === '1';
@@ -123,7 +123,13 @@ export function resolveChromeBinary(configuredPath = baseEnv.CHROME_PATH): strin
     try {
       if (!existsSync(candidate)) continue;
       const stats = statSync(candidate);
-      if (stats.isFile() && executableNames.includes(candidate.split(/[\\/]/).pop() ?? '')) return candidate;
+      if (stats.isFile()) {
+        // Only an explicit file may be a custom launcher. Directory discovery
+        // still requires a recognized browser name.
+        const launcher = platform === 'win32' ? /\.exe$/i.test(candidate) : (stats.mode & 0o111) !== 0;
+        if (candidate === configuredPath && launcher) return candidate;
+        if (executableNames.includes(candidate.split(/[\\/]/).pop() ?? '')) return candidate;
+      }
       if (!stats.isDirectory()) continue;
       const binary = findInDirectory(candidate);
       if (binary) return binary;

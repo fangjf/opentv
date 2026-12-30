@@ -4,6 +4,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
+import { setupMcpHost } from '../server/mcp/hosts.ts';
 import { getTranslations } from '../web/src/i18n/index.ts';
 import { locales } from '../web/src/i18n/locale.ts';
 import { createServer } from './fixtures/server.ts';
@@ -48,3 +49,34 @@ for (const locale of locales) {
     assert.doesNotMatch(reason, /。。/);
   });
 }
+
+test('the selected HTTP port and address match the manual configuration when switching hosts', {
+  skip: !executablePath || !existsSync(join(webDistDir, 'index.html')),
+}, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'mcp-custom-ui-'));
+  const fixture = manageOpenDesignFixture(t, home);
+  fixture.setEnvironment({ HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0' });
+  const projectsDir = join(home, 'projects');
+  const studio = await createServer({ configPath: join(home, 'config.json'), projectsDir, webDistDir,
+    enableWatcher: false, writeRuntimeState: false });
+  fixture.trackStudio(studio);
+  const { url } = await studio.listen(0, '127.0.0.1');
+  const port = new URL(url).port === '42000' ? 42001 : 42000;
+  const endpoint = 'http://127.0.0.1:' + port + '/mcp';
+  await setupMcpHost({ host: 'workbuddy', transport: 'http', endpoint, home, projectsDir });
+  const browser = await fixture.launchBrowser({ executablePath: executablePath!, args: ['--no-sandbox'] });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 960 });
+  await page.goto(url + '/mcp-hub');
+  await page.locator('[data-testid="mcp-host-card-workbuddy"]').click();
+  await page.locator('[data-testid="mcp-advanced-toggle"]').click();
+  const httpTab = '[aria-label="MCP Transport"] [role="tab"]:last-of-type';
+  await page.locator(httpTab).click();
+  const address = '.otv-mcp-advanced .otv-grid-2 code';
+  assert.equal(await page.$eval(address, e => e.textContent), endpoint);
+  assert.ok(await page.$eval(httpTab, (e, p) => e.textContent?.includes(':' + p), port));
+  await page.waitForFunction(value => document.querySelector('.otv-code-block')?.textContent?.includes(value), {}, endpoint);
+  await page.locator('[data-testid="mcp-host-card-chatgpt"]').click();
+  await page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent === value,
+    {}, address, url + '/mcp');
+});

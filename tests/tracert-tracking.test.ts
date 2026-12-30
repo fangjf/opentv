@@ -674,15 +674,15 @@ describe('OpenDesign TV Tracert Tracking Integration Tests', () => {
   });
 
   it('enforces canonical GitHub referral UTM params on OpenDesign Go links in README and install.md', async () => {
-    const cases: Array<{ file: string; expectedContent: string }> = [
-      { file: 'README.md', expectedContent: 'readme_en' },
-      { file: 'README.zh-CN.md', expectedContent: 'readme_zh' },
-      { file: 'README.ja.md', expectedContent: 'readme_ja' }, { file: 'README.ko.md', expectedContent: 'readme_ko' },
-      { file: 'README.id.md', expectedContent: 'readme_id' }, { file: 'README.th.md', expectedContent: 'readme_th' },
-      { file: 'README.tr.md', expectedContent: 'readme_tr' }, { file: 'README.es.md', expectedContent: 'readme_es' }, { file: 'install.md', expectedContent: 'install_md' },
-    ];
+    const cases = {
+      'README.md': 'readme_en', 'README.zh-CN.md': 'readme_zh', 'README.zh-TW.md': 'readme_zh_tw',
+      'README.ja.md': 'readme_ja', 'README.ko.md': 'readme_ko',
+      'README.id.md': 'readme_id', 'README.th.md': 'readme_th', 'README.tr.md': 'readme_tr',
+      'README.es.md': 'readme_es', 'README.de.md': 'readme_de', 'README.pt-BR.md': 'readme_pt_br',
+      'install.md': 'install_md',
+    };
 
-    for (const { file, expectedContent } of cases) {
+    for (const [file, expectedContent] of Object.entries(cases)) {
       const text = await readFile(path.join(REPO_ROOT, file), 'utf8');
       const matches = text.match(/https:\/\/go\.open-design\.ai[^\s)"'<>]*/g) ?? [];
       assert.ok(matches.length > 0, `Expected at least one go.open-design.ai link in ${file}`);
@@ -2834,8 +2834,8 @@ exec sleep 30`);
     for (const removed of ['create_session', 'generate_cast', 'start_job']) {
       assert.equal(removed in UI_CLICK_REGISTRY.remake, false);
     }
-    assert.equal(UI_CLICK_REGISTRY.canvas_run.run_stale.tier, 'core');
-    assert.equal(UI_CLICK_REGISTRY.canvas_run.run_stale.navTarget, 'none');
+    assert.deepEqual(UI_CLICK_REGISTRY.canvas_create.extract_video_frame, { tier: 'core', navTarget: 'none' });
+    assert.deepEqual(UI_CLICK_REGISTRY.canvas_run.run_stale, { tier: 'core', navTarget: 'none' });
     assert.equal('open_usage_balance' in UI_CLICK_REGISTRY.sidebar, false, 'The balance is part of the account menu button');
     assert.equal(UI_CLICK_REGISTRY.sidebar.open_account_menu.navTarget, 'popover');
 
@@ -2855,8 +2855,8 @@ exec sleep 30`);
     assert.deepEqual(reasons, ['off_target', 'too_slow']);
     assert.equal(classifyTrackingError({ billing: { code: 'insufficient_balance' } }), 'insufficient_balance');
     const statuses = [401, 402, 403];
-    const local = statuses.map(status => classifyTrackingError({ code: 'local_video_backend_response', status }));
-    assert.deepEqual(local, ['auth', 'runtime', 'auth']);
+    assert.deepEqual(statuses.map(status => classifyTrackingError({ code: 'local_video_backend_response', status })), ['auth', 'runtime', 'auth']);
+    assert.equal(classifyTrackingError(Object.assign(new Error('#402'), { code: 'comfy_execution_failed' })), 'runtime');
     assert.deepEqual(statuses.map(status => classifyTrackingError({ status })), ['auth_expired', 'insufficient_balance', 'tier_limit_exceeded']);
     assert.equal(classifyTrackingError({ billing: { code: 'tier_limit_exceeded' } }), 'tier_limit_exceeded');
     assert.equal(classifyTrackingError({ authExpired: true }), 'auth_expired');
@@ -3146,7 +3146,7 @@ exec sleep 30`);
       );
       const mixedSummary = collector.events.find((e) => e.event === 'workflow_run_finished');
       const failed = collector.events.find(e => e.event === 'generation_finished' && e.properties?.outcome === 'failure');
-      assert.ok(failed?.properties?.generation_id);
+      assert.ok(failed?.properties?.generation_id && failed.properties.failure_reason === 'other' && failed.properties.failure_site);
       assert.partialDeepStrictEqual(mixedSummary?.properties, {
         total_nodes: 2, executed_nodes: 2, succeeded_nodes: 1, failed_nodes: 1, cancelled_nodes: 0,
         outcome: 'failure', error_category: 'runtime', failed_node_type: 'image', failure_stage: 'generate',
@@ -3281,7 +3281,7 @@ exec sleep 30`);
     assert.equal(publicSkillTrackingId({ id: 'my-secret-client-playbook', origin: 'custom' }), 'custom');
     assert.equal(publicSkillTrackingId(undefined), 'custom');
     assert.equal(publicSkillTrackingId(null), 'custom');
-
+    assert.deepEqual(UI_CLICK_REGISTRY.skill_marketplace.create_custom_skill, { tier: 'core', navTarget: 'none' });
     const sanitized = sanitizeTrackingProperties({
       skill_id: publicSkillTrackingId({ id: 'private-name', origin: 'custom' }),
       category: 'film-directing',
@@ -3454,7 +3454,7 @@ it('desktop crash reports honor opt-out, retry offline, correlate symbols, and c
   const payloads = bodies.map(body => JSON.parse(body.split('\n')[2]));
   const event = payloads.find(payload => payload.event_id);
   assert.equal(event.release, 'opendesign-tv-desktop@1.2.3');
-  assert.equal(event.tags.incident_id, 'ABCD-EFGH');
+  assert.partialDeepStrictEqual(event.tags, { product_domain: 'opentv', app: 'desktop', shell_version: '1.2.3', incident_id: 'ABCD-EFGH' });
   assert.equal(event.debug_meta.images[0].debug_id, 'debug-id');
   assert.equal(payloads.find(payload => payload.status === 'crashed').attrs.release, event.release);
   next.capture('main', 'unhandled_rejection', { name: 'Error', locations: [] }, 'ABCD-EFGH', false);
@@ -3483,7 +3483,7 @@ it('desktop crash loops share a bounded send budget across restarts and purge it
   }
   assert.equal(attempts, 20);
   const file = path.join(dir, 'stable', 'outbox.json');
-  assert.equal(JSON.parse(await readFile(file, 'utf8')).queue.length, 20);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).queue.length, 19); // Nine session pairs and the current start.
   consent = false;
   createReporter(options).sync();
   assert.equal(existsSync(file), false);

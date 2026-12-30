@@ -1,10 +1,10 @@
 import { useProfilePillPosition } from './openSkydivePosition';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { useLocation } from 'react-router';
 import { getHost } from '../../host';
 import { useI18n } from '../../store/useI18n';
-import { collectOrbObstacles, computeOrbOffset, type OrbOffset } from './orbPlacement';
+import { collectOrbObstacles, computeOrbBaseRect, computeOrbOffset, parseOrbOffset, type OrbOffset } from './orbPlacement';
 import { voiceStorage } from './openSkydivePrefs';
 
 export function matchesVoiceShortcut(ev: KeyboardEvent) {
@@ -139,7 +139,7 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
   const [orbOffset, setOrbOffset] = useState<OrbOffset>({ dx: 0, dy: 0 });
   const orbOffsetRef = useRef<OrbOffset>(orbOffset);
   const autoPlaceOrb = compact && !pillPos;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!autoPlaceOrb) {
       if (orbOffsetRef.current.dx || orbOffsetRef.current.dy) {
         orbOffsetRef.current = { dx: 0, dy: 0 };
@@ -153,15 +153,17 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
       const root = hudRootRef.current;
       const orb = root?.querySelector('.otv-sk-mini-orb');
       if (!root || !orb) return;
-      // The DOM currently shows the last committed offset; undo it (and the hover scale) to get the CSS dock.
-      const prev = orbOffsetRef.current;
       const r = orb.getBoundingClientRect();
-      const cx = r.left + r.width / 2 + prev.dx;
-      const cy = r.top + r.height / 2 + prev.dy;
-      const size = (orb as HTMLElement).offsetWidth || r.width;
-      const base = { left: cx - size / 2, right: cx + size / 2, top: cy - size / 2, bottom: cy + size / 2 };
+      if (r.width <= 0 || r.height <= 0) return;
+      // Undo the offset actually committed to the DOM (not an uncommitted pending ref) to recover the CSS dock.
+      const committed = parseOrbOffset(root.dataset.orbOffset);
+      const base = computeOrbBaseRect(r, (orb as HTMLElement).offsetWidth, committed);
       const next = computeOrbOffset({ base, obstacles: collectOrbObstacles(root) });
-      if (next.dx === prev.dx && next.dy === prev.dy) return;
+      const pending = orbOffsetRef.current;
+      if (next.dx === committed.dx && next.dy === committed.dy && next.dx === pending.dx && next.dy === pending.dy) {
+        return;
+      }
+      if (!beforePaint && next.dx === pending.dx && next.dy === pending.dy) return;
       orbOffsetRef.current = next;
       if (beforePaint) flushSync(() => setOrbOffset(next));
       else setOrbOffset(next);
@@ -178,8 +180,8 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
       settleTimer = window.setTimeout(place, 450);
     };
     place();
-    // Move the orb off newly laid out controls before paint, ahead of the throttled scan.
-    const dockSelector = '.otv-param-dock-wrap';
+    // Move the orb off newly laid out or resized controls before paint, ahead of the throttled scan.
+    const dockSelector = '.otv-param-dock-wrap, .otv-agent-composer-box, [data-testid="agent-panel"]';
     const dockResize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => place(true)) : null;
     const trackDocks = (nodes: Iterable<Node>, action: 'observe' | 'unobserve') => {
       if (!dockResize) return;
@@ -189,6 +191,7 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
         for (const dock of node.querySelectorAll(dockSelector)) dockResize[action](dock);
       }
     };
+    dockResize?.observe(document.documentElement);
     trackDocks([document.body], 'observe');
     const observer = new MutationObserver((records) => {
       const root = hudRootRef.current;
@@ -204,7 +207,7 @@ export function VoiceDock({ position, compact, orbClass = '', onExpand, children
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'hidden', 'aria-expanded', 'data-state'],
+      attributeFilter: ['class', 'hidden', 'inert', 'aria-expanded', 'data-state'],
     });
     window.addEventListener('resize', schedule);
     return () => {

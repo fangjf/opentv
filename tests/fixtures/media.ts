@@ -20,7 +20,7 @@ function crc32(bytes: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function pngChunk(type: string, data: Buffer): Buffer {
+export function pngChunk(type: string, data: Buffer): Buffer {
   const typeBuf = Buffer.from(type, 'ascii');
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);

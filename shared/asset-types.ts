@@ -28,12 +28,22 @@ export type AssetRole =
   | 'output';
 
 export interface AssetRef {
+  /** This expanded image was kept without restoring the original pixels. */
+  originalMissing?: true;
   /** Snapshot of this image's creation, independent of subsequent node edits.
    * Advisory only. This is not a provider verification or moderation result. */
   imageOrigin?: {
     model: string;
     providerId?: string;
     mode: 'text-to-image' | 'image-to-image' | 'upscale' | 'extracted-frame';
+  };
+  frameSource?: {
+    sourceProjectId: string;
+    sourceAssetId: string;
+    sourceNodeId?: string;
+    sourceTakeId?: string;
+    target: 'first' | 'last' | 'time';
+    actualTimeSec: number;
   };
   id: string;
   relativePath: string;

@@ -13,6 +13,14 @@ function Test-Path([Alias('LiteralPath')]$Path) {
   if ($simulateEntry -and $Path -like 'HKLM:*\Uninstall') { return $true }
   if ($enumerateRegistry -and $Path -like 'HKCU:*\Uninstall') { return $true }
   if ($Path -like 'HK*:*') { return $Path -in $protocolKeys }
+  # A slow first scan can use the entire timeout and skip Start-Sleep.
+  # Let the next probe observe cleanup even when it is the final scan.
+  if ($cleanupProbe -and $Path -eq $target) {
+    $cleanupProbe.reads++
+    if ($residue -eq 'transient' -and $cleanupProbe.reads -eq 2) {
+      Remove-Item -LiteralPath $target -Recurse
+    }
+  }
   Microsoft.PowerShell.Management\Test-Path -LiteralPath $Path
 }
 function Get-ItemProperty($Path) {
@@ -59,6 +67,25 @@ function Assert-Failure($Run, $Pattern) {
   throw "Expected $Pattern"
 }
 & $driver Preflight -Root $target
+& {
+  . $driver Preflight -Root $target
+  $record = @{}
+  $child = [pscustomobject]@{ HasExited = $false; Calls = @() }
+  $child | Add-Member ScriptMethod WaitForExit {
+    param($ms)
+    $this.Calls += "wait $ms"
+    return $this.HasExited
+  }
+  $child | Add-Member ScriptMethod Kill {
+    param($tree)
+    $this.Calls += "kill $tree"
+    $this.HasExited = $true
+  }
+  Assert-Failure { Wait-LockTestUninstaller $child $record } '^Uninstaller exceeded lock test deadline$'
+  if (!$record.lockTimeout -or ($child.Calls -join ',') -ne 'wait 15000,kill True,wait 5000') {
+    throw 'Expected tree termination and a bounded exit wait before timeout cleanup'
+  }
+}
 $testTimeout = 300
 function Invoke-TestUninstall([int]$code, [bool]$marker) {
   New-Item -ItemType Directory -Force $target | Out-Null
@@ -73,14 +100,14 @@ if ($rows.Count -ne 3 -or $rows[0].exit -ne 7 -or 'uninstalled' -notin $rows[-1]
     (Test-Path $target) -or (Test-Path $env:TEMP)) { throw 'Unexpected log or leftover install files' }
 
 & {
-  $residue = 'transient'
-  function Start-Sleep($Milliseconds) {
-    if ($residue -eq 'transient') { Remove-Item -LiteralPath $target -Recurse }
-    Microsoft.PowerShell.Utility\Start-Sleep -Milliseconds $Milliseconds
-  }
+  $cleanupProbe = @{ reads = 0 }
   New-Item -ItemType Directory -Path $target | Out-Null
   Assert-Failure { & $driver Preflight -Root $target } 'clean disposable Windows user'
+  if ($cleanupProbe.reads -ne 1) { throw 'Preflight should not retry a dirty install directory' }
+  $cleanupProbe.reads = 0
+  $residue = 'transient'
   Invoke-TestUninstall 0 $true
+  $cleanupProbe = $null
   $row = Get-Content (Join-Path $Work 'nsis.jsonl') -Tail 1 | ConvertFrom-Json
   if ($row.cleanupWaitMs -lt 90 -or $row.residue.Count -or 'install-directory' -notin $row.initialResidue) {
     throw 'Expected a recorded wait for transient residue'

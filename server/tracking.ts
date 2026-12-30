@@ -3,9 +3,10 @@ import { dshDiagnostics } from './agents/dsh-errors.ts';
 import { localDiagnostics } from './providers/local-diagnostics.ts';
 import type { TrackingIdentity, SaveInstallationAttributionOptions, RequestTrackingContext, BrowserRuntimeConfigOptions, OpenTvTrackerOptions } from './tracking-inputs.ts';
 export type { TrackingIdentity, SaveInstallationAttributionOptions, RequestTrackingContext, BrowserRuntimeConfigOptions, OpenTvTrackerOptions } from './tracking-inputs.ts';
-import { generationDiagnostics, workflowFailure } from './failure-diagnostics.ts';
+import { failureSite, generationDiagnostics, workflowFailure } from './failure-diagnostics.ts';
 import { mcpMutationProperties, type TurnFinished, type ToolCallFinished, type GenerationFinished, type ExportFinished, type WorkCreated, type WorkflowRunFinished } from './tracking-inputs.ts';
 import { preferenceVersion, readTelemetryPreferenceFileSync } from './tracking-preference.ts';
+import { waitForProxyOrAbort } from '../shared/desktop-startup.ts';
 import { telemetryConsent } from '../shared/telemetry-consent.ts';
 import { AUTH_STAGES, LOGIN_ERRORS, safeLoginDiagnostics, type LoginDiagnostics, type AuthStage, type LoginError } from '../shared/account-login.ts';
 import { endpoints } from '../shared/api-environment.ts';
@@ -320,9 +321,7 @@ export class OpenTvTrackingClient {
   private readonly configFilePath?: string;
   readonly processSessionId = randomUUID();
   private readonly sdkName: string;
-  private readonly fetchImpl?: typeof fetch;
-  private readonly flushIntervalMs?: number;
-  private readonly batchSize?: number;
+  private readonly transport: Pick<OpenTvTrackerOptions, 'fetch' | 'flushIntervalMs' | 'batchSize' | 'networkReady'>;
   private readonly getUserId?: () => string | null;
   private readonly readMachineId?: () => string | null;
   private readonly startupUtm: UtmTouch | null;
@@ -354,9 +353,7 @@ export class OpenTvTrackingClient {
         : defaultTrackingConfigDir(env));
     this.startupUtm = resolveStartupInstallUtm(this.configDir, env);
     this.sdkName = options.sdkName ?? 'tracert-node';
-    this.fetchImpl = options.fetch;
-    this.flushIntervalMs = options.flushIntervalMs;
-    this.batchSize = options.batchSize;
+    this.transport = options;
     this.getUserId = options.getUserId;
     this.readMachineId = options.readMachineId;
     const pref = options.initialTelemetryEnabled === undefined && this.configFilePath
@@ -508,6 +505,7 @@ export class OpenTvTrackingClient {
       return null;
     }
 
+    const { fetch: send, flushIntervalMs, batchSize, networkReady } = this.transport;
     try {
       const client: TracertNode = new TracertNode({
         spmA: this.runtime.spmA,
@@ -528,15 +526,17 @@ export class OpenTvTrackingClient {
         // beforeSend runs at enqueue only. Gate every batch, timer and retry,
         // including the final drain while capture is already closed.
         fetch: async (url, init) => {
+          if (networkReady) await waitForProxyOrAbort(networkReady, init?.signal);
+          init?.signal?.throwIfAborted();
           this.syncPreferenceFromDiskIfNeeded();
           if (!this.telemetryEnabled || this.client !== client) throw new Error('Telemetry disabled');
-          return (this.fetchImpl ?? globalThis.fetch)(url, init);
+          return (send ?? globalThis.fetch)(url, init);
         },
-        ...(this.flushIntervalMs !== undefined || this.batchSize !== undefined
+        ...(flushIntervalMs !== undefined || batchSize !== undefined
           ? {
               transport: {
-                ...(this.flushIntervalMs !== undefined ? { flushIntervalMs: this.flushIntervalMs } : {}),
-                ...(this.batchSize !== undefined ? { batchSize: this.batchSize } : {}),
+                ...(flushIntervalMs !== undefined ? { flushIntervalMs } : {}),
+                ...(batchSize !== undefined ? { batchSize } : {}),
               },
             }
           : {}),
@@ -778,7 +778,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
           : { estimated_cost_usd: 'unknown', estimated_cost_usd_unknown_reason: input.outcome === 'success' ? 'not_priced' : input.outcome }),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -810,7 +810,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -850,7 +850,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         ...(input.clipCount !== undefined ? { clip_count: input.clipCount } : {}),
         ...(input.hasSubtitles !== undefined ? { has_subtitles: input.hasSubtitles } : {}),
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: input.assetReadFailed ? 'asset_read' : classifyTrackingError(input.error) }
+          ? { error_category: input.assetReadFailed ? 'asset_read' : classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       },
       input.ctx,
@@ -888,7 +888,7 @@ export class OpenTvTracker extends OpenTvTrackingClient {
         duration_ms: Math.max(0, Math.round(input.durationMs)),
         outcome: input.outcome,
         ...(input.outcome !== 'success' && input.error !== undefined
-          ? { error_category: classifyTrackingError(input.error) }
+          ? { error_category: classifyTrackingError(input.error), ...failureSite(input) }
           : {}),
       }, input.ctx);
   }

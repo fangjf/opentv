@@ -18,7 +18,7 @@ import type { CanvasDocument, CanvasNode, ProviderConfig } from '../shared/types
 import { videoOrderInputKey } from '../shared/video-order-inputs.ts';
 import { referenceBase, referenceIssue, type VideoReferences } from '../shared/video-references.ts';
 import { generateCompatibleVideo } from '../server/providers/compatible-video.ts';
-import { prepareReferences, publicMedia, referenceReview } from '../server/providers/reference-inputs.ts';
+import { preflightReferences, prepareReferences, publicMedia, referenceReview } from '../server/providers/reference-inputs.ts';
 import { lookupReferenceVideo } from '../server/providers/reference-video.ts';
 import { resolveMediaBinaries } from '../server/media/ffmpeg.ts';
 import { ProviderService, createWorkflowProviderAdapter } from '../server/providers/store.ts';
@@ -134,6 +134,15 @@ test('local references preserve spatial order, duplicates, roles, planned inputs
   sources[0].data.outputAssets = [];
   assert.ok(validate());
   assert.equal(validateCanvasNodeInputs(canvas, target, { models: [descriptor], plannedUpstreamNodeIds: new Set(['src0']) }), null);
+});
+
+test('too many planned references are reported before asking for a review', async () => {
+  const single = { ...descriptor, capabilities: { ...descriptor.capabilities, maxInputImages: 1 } };
+  const check = (count: number) => preflightReferences(single, provider, { nodeType: 'video', label: 'Shot', status: 'idle' }, {
+    mode, videoInputs: { referenceImages: Array.from({ length: count }, (_, i) => `__planned_image__:0:${i}`), references: empty },
+  }, true);
+  await assert.rejects(check(2), { code: 'video_ref_single_image' });
+  await assert.rejects(check(1), /Review the references/);
 });
 
 test('Runway checks real local media, totals and binding before posting once, with independent audio references', async t => {

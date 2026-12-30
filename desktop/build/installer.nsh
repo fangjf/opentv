@@ -449,5 +449,25 @@
       ${EndIf}
       Pop $0
     !endif
+
+    # The cleanup runtime may still be busy when builder's one-shot RMDir runs.
+    # Retry only this file for up to ten seconds, then let builder finish.
+    Push $0
+    StrCpy $0 40
+    retryExecutable:
+      ClearErrors
+      Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      IfErrors 0 executableDone
+      ${IfThen} $0 == 40 ${|} !insertmacro openTvStage "executable-busy" ${|}
+      IntCmp $0 0 executableTimeout
+      Sleep 250
+      IntOp $0 $0 - 1
+      Goto retryExecutable
+    executableTimeout:
+      DetailPrint "Could not delete ${APP_EXECUTABLE_FILENAME}. Continuing uninstall."
+      !insertmacro openTvStage "executable-delete-timeout"
+    executableDone:
+      Pop $0
+      ClearErrors
   ${EndIf}
 !macroend

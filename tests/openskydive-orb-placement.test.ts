@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { Page } from 'puppeteer-core';
 import { launchBrowser, resolveChromeBinary } from './helpers/browser.ts';
 import { createServer } from '../server/index.ts';
-import { computeOrbOffset, type OrbRect } from '../web/src/components/voice/orbPlacement.ts';
+import { computeOrbBaseRect, computeOrbOffset, parseOrbOffset, type OrbRect } from '../web/src/components/voice/orbPlacement.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WEB_DIST_DIR = path.join(REPO_ROOT, 'web', 'dist');
@@ -42,6 +42,23 @@ describe('OpenSkydive compact orb default placement', () => {
     const offset = computeOrbOffset({ base: rect(1386, 810, 38, 38), obstacles: [bar] });
     assert.equal(offset.dx, 0);
     assert.ok(810 - offset.dy + 38 + 8 <= bar.top);
+  });
+
+  it('derives the CSS dock base from the committed DOM offset rather than a pending state', () => {
+    assert.deepEqual(parseOrbOffset(undefined), { dx: 0, dy: 0 });
+    assert.deepEqual(parseOrbOffset('348,0'), { dx: 348, dy: 0 });
+    assert.deepEqual(parseOrbOffset('bad'), { dx: 0, dy: 0 });
+    // Orb is still at CSS dock (1386, 810) while data-orb-offset="0,0" before a pending React commit.
+    const baseBeforeCommit = computeOrbBaseRect(rect(1386, 810, 38, 38), 38, parseOrbOffset('0,0'));
+    assert.deepEqual(baseBeforeCommit, rect(1386, 810, 38, 38));
+    // Once committed at translate(-348px, 0px), undoing the committed offset recovers the CSS dock.
+    const baseAfterCommit = computeOrbBaseRect(rect(1038, 810, 38, 38), 38, parseOrbOffset('348,0'));
+    assert.deepEqual(baseAfterCommit, rect(1386, 810, 38, 38));
+    // Hover scaling (1.06x around center) still recovers the unscaled 38x38 CSS dock.
+    const hovered = rect(1038 - 1.14, 810 - 1.14, 40.28, 40.28);
+    const baseHovered = computeOrbBaseRect(hovered, 38, parseOrbOffset('348,0'));
+    assert.ok(Math.abs(baseHovered.left - 1386) < 0.01);
+    assert.ok(Math.abs(baseHovered.top - 810) < 0.01);
   });
 
   describe('in the built app (headless Chrome)', () => {
@@ -139,11 +156,77 @@ describe('OpenSkydive compact orb default placement', () => {
       const composerVisible = (p: Page) =>
         p.evaluate(selector => Boolean(document.querySelector(selector)?.getBoundingClientRect().width), textarea);
 
+      // Arm in-page before navigation so CDP latency cannot hide a first-layout overlap (#1163).
+      await page.evaluateOnNewDocument(() => {
+        const w = window as unknown as {
+          __firstComposerLayout?: { blocked: boolean; overlap: boolean; hit: string | null; offset: string | null };
+          __composerObserverArmed?: boolean;
+        };
+        const sample = () => {
+          if (w.__firstComposerLayout) return;
+          const orb = document.querySelector('.otv-sk-mini-orb');
+          const box = document.querySelector('.otv-agent-composer-box');
+          const ta = document.querySelector('aside textarea');
+          if (!orb || !box || !ta) return;
+          const o = orb.getBoundingClientRect();
+          const b = box.getBoundingClientRect();
+          const t = ta.getBoundingClientRect();
+          if (!o.width || !b.width || !t.width) return;
+          const hud = orb.closest('[data-testid="voice-companion-hud"]');
+          const overlap = (o.left < b.right && o.right > b.left && o.top < b.bottom && o.bottom > b.top) ||
+            (o.left < t.right && o.right > t.left && o.top < t.bottom && o.bottom > t.top);
+          const hit = document.elementFromPoint(t.right - 6, t.top + 6);
+          w.__firstComposerLayout = {
+            blocked: Boolean(hit && hud?.contains(hit)),
+            overlap,
+            hit: hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).split(' ')[0]}` : null,
+            offset: hud?.getAttribute('data-orb-offset') ?? null,
+          };
+        };
+        const arm = () => {
+          if (w.__composerObserverArmed || !document.body) return;
+          w.__composerObserverArmed = true;
+          const observed = new WeakSet<Element>();
+          const observers: ResizeObserver[] = [];
+          const mo = new MutationObserver(() => attach());
+          const cleanup = () => {
+            mo.disconnect();
+            for (const ro of observers) ro.disconnect();
+          };
+          const attach = () => {
+            if (w.__firstComposerLayout) return cleanup();
+            for (const el of document.querySelectorAll('.otv-agent-composer-box, .otv-sk-mini-orb')) {
+              if (observed.has(el)) continue;
+              observed.add(el);
+              const ro = new ResizeObserver(() => {
+                sample();
+                if (w.__firstComposerLayout) cleanup();
+              });
+              observers.push(ro);
+              ro.observe(el);
+            }
+          };
+          mo.observe(document.body, { childList: true, subtree: true });
+          attach();
+        };
+        document.addEventListener('DOMContentLoaded', arm, { once: true });
+      });
+
       const sizes = [[1280, 800], [1440, 920], [1920, 1080]] as const;
       for (const [width, height] of sizes) {
         await page.setViewport({ width, height });
         await page.goto(`${url}/projects/${project.id}/canvas`, { waitUntil: 'domcontentloaded' });
         await page.waitForSelector(textarea, { timeout: 20_000 });
+        await page.waitForSelector('.otv-sk-mini-orb', { timeout: 20_000 });
+        await page.waitForFunction(
+          () => Boolean((window as unknown as { __firstComposerLayout?: unknown }).__firstComposerLayout),
+          { timeout: 10_000 },
+        );
+        const firstLayout = await page.evaluate(
+          () => (window as unknown as { __firstComposerLayout: { blocked: boolean; overlap: boolean; hit: string | null; offset: string | null } }).__firstComposerLayout,
+        );
+        assert.equal(firstLayout.overlap, false, `first interactive layout at ${width}x${height} overlapped composer (offset=${firstLayout.offset}, hit=${firstLayout.hit})`);
+        assert.equal(firstLayout.blocked, false, `first interactive layout at ${width}x${height} blocked composer click (hit=${firstLayout.hit})`);
         assert.ok(await composerVisible(page));
         assert.deepEqual(await overlaps(`canvas+agent ${width}x${height}`), []);
       }
@@ -153,16 +236,20 @@ describe('OpenSkydive compact orb default placement', () => {
         wrapper.className = 'otv-sb-split';
         const dock = document.createElement('div');
         dock.className = 'otv-param-dock-wrap';
-        wrapper.append(dock);
+        const composer = document.createElement('div');
+        composer.className = 'otv-agent-composer-box';
+        wrapper.append(dock, composer);
         const events: string[] = [];
         const { observe, unobserve } = ResizeObserver.prototype;
         try {
           ResizeObserver.prototype.observe = function (target, options) {
-            if (target === dock) events.push('observe');
+            if (target === dock) events.push('observe:dock');
+            if (target === composer) events.push('observe:composer');
             observe.call(this, target, options);
           };
           ResizeObserver.prototype.unobserve = function (target) {
-            if (target === dock) events.push('unobserve');
+            if (target === dock) events.push('unobserve:dock');
+            if (target === composer) events.push('unobserve:composer');
             unobserve.call(this, target);
           };
           document.body.append(wrapper);
@@ -175,11 +262,45 @@ describe('OpenSkydive compact orb default placement', () => {
           Object.assign(ResizeObserver.prototype, { observe, unobserve });
         }
       });
-      assert.deepEqual(dockEvents, ['observe', 'unobserve']);
+      assert.deepEqual(dockEvents, ['observe:dock', 'observe:composer', 'unobserve:dock', 'unobserve:composer']);
 
-      // Live window resizes without a reload.
+      // Live window resizes without a reload — check both immediate post-resize layout and settled state.
       for (const [width, height] of [[1920, 1080], [1280, 800], [1440, 920]] as const) {
+        await page.evaluate((target) => {
+          const w = window as unknown as { __resizeComposerHit?: { blocked: boolean; overlap: boolean; hit: string | null } };
+          delete w.__resizeComposerHit;
+          const box = document.querySelector('.otv-agent-composer-box');
+          if (!box) return;
+          const ro = new ResizeObserver(() => {
+            if (window.innerWidth !== target.width || window.innerHeight !== target.height) return;
+            ro.disconnect();
+            const orb = document.querySelector('.otv-sk-mini-orb');
+            const ta = document.querySelector('aside textarea');
+            if (!orb || !ta) return;
+            const o = orb.getBoundingClientRect();
+            const b = box.getBoundingClientRect();
+            const t = ta.getBoundingClientRect();
+            const hud = orb.closest('[data-testid="voice-companion-hud"]');
+            const hit = document.elementFromPoint(t.right - 6, t.top + 6);
+            w.__resizeComposerHit = {
+              blocked: Boolean(hit && hud?.contains(hit)),
+              overlap: (o.left < b.right && o.right > b.left && o.top < b.bottom && o.bottom > b.top) ||
+                (o.left < t.right && o.right > t.left && o.top < t.bottom && o.bottom > t.top),
+              hit: hit ? `${hit.tagName.toLowerCase()}.${String(hit.className).split(' ')[0]}` : null,
+            };
+          });
+          ro.observe(document.documentElement);
+        }, { width, height });
         await page.setViewport({ width, height });
+        await page.waitForFunction(
+          () => Boolean((window as unknown as { __resizeComposerHit?: unknown }).__resizeComposerHit),
+          { timeout: 5_000 },
+        );
+        const resizeHit = await page.evaluate(
+          () => (window as unknown as { __resizeComposerHit: { blocked: boolean; overlap: boolean; hit: string | null } }).__resizeComposerHit,
+        );
+        assert.equal(resizeHit.overlap, false, `post-resize layout at ${width}x${height} overlapped composer (hit=${resizeHit.hit})`);
+        assert.equal(resizeHit.blocked, false, `post-resize layout at ${width}x${height} blocked composer click (hit=${resizeHit.hit})`);
         assert.deepEqual(await overlaps(`resized canvas+agent ${width}x${height}`), []);
       }
 

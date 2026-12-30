@@ -2,7 +2,7 @@ import type { ModelDescriptor, ProviderConfig } from '../../shared/types.ts';
 import { MissingProviderCredentialsError } from './errors.ts';
 import { listFreeVideoImageModels } from './freevideo-image.ts';
 import { unavailableLocalImage } from './local-image.ts';
-import type { LocalVideoEngine } from './local-video.ts';
+import type { LocalVideoEngine, LocalVideoGenerationOptions } from './local-video.ts';
 
 const h3Models = [
   { id: 'local/minimax-h3-fl2va', aliases: ['local-h3', 'local/h3', 'minimax-h3-local'], modality: 'video' },
@@ -13,6 +13,21 @@ const h3Models = [
 export function localH3Model(raw: string) {
   const key = raw.trim().toLowerCase();
   return h3Models.find(m => m.id === key || m.aliases.includes(key));
+}
+
+export function builtInVideoInputs(
+  opts: Pick<LocalVideoGenerationOptions, 'model' | 'image' | 'lastImage' | 'referenceImages'>,
+  checkpoint?: string,
+) {
+  const { model, image, lastImage, referenceImages = [] } = opts;
+  // The canvas merges frame paths into its references. Tela may select a Ref2VA checkpoint.
+  const id = localH3Model(model)?.id;
+  const fl2va = id === 'local/minimax-h3-fl2va';
+  if (id === 'local/minimax-h3-ref2va' || (fl2va && checkpoint && /ref2va/i.test(checkpoint))) {
+    return { variant: 'ref2va', references: referenceImages };
+  }
+  if (!fl2va) return { variant: undefined, references: referenceImages };
+  return { variant: 'fl2va', references: referenceImages.filter(ref => ref !== image && ref !== lastImage) };
 }
 
 export function providerH3Model(provider: ProviderConfig, raw: string) {
@@ -61,10 +76,12 @@ export function routedH3Model(providers: ProviderConfig[], raw: string, provider
 export function buildLocalVideoModels(
   provider: ProviderConfig,
   engine: LocalVideoEngine,
+  hasImageEditWorkflow = false,
 ): ModelDescriptor[] {
   const providerId = provider.id || 'local-minimax-h3';
   const isNcnn = engine === 'h3-ncnn';
   const isTela = engine === 'tela';
+  const canEdit = isTela || (hasImageEditWorkflow && (engine === 'comfyui' || engine === 'freevideo'));
   const curated: ModelDescriptor[] = [
     {
       id: h3Models[0].id,
@@ -137,7 +154,7 @@ export function buildLocalVideoModels(
       priceUsd: 0,
       priceUnit: 'image',
       priceLabel: 'Local · Free',
-      supportedModes: isTela ? ['text-to-image', 'image-to-image'] : ['text-to-image'],
+      supportedModes: canEdit ? ['text-to-image', 'image-to-image'] : ['text-to-image'],
       aliases: [...h3Models[2].aliases],
     },
   ];
@@ -164,8 +181,9 @@ export async function buildLiveLocalVideoModels(
   provider: ProviderConfig,
   engine: LocalVideoEngine,
   signal?: AbortSignal,
+  hasImageEditWorkflow = false,
 ): Promise<ModelDescriptor[]> {
-  const curated = buildLocalVideoModels(provider, engine);
+  const curated = buildLocalVideoModels(provider, engine, hasImageEditWorkflow);
   if (engine !== 'freevideo') return curated;
   const images = await listFreeVideoImageModels(provider, signal);
   if (!images) return curated;

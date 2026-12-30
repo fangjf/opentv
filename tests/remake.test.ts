@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import files, { mkdtemp, readFile, rm } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import { PassThrough } from 'node:stream';
@@ -8,9 +9,14 @@ import path from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import { promisify } from 'node:util';
 import { Hono } from 'hono';
+import { PNG } from 'pngjs';
+import { webp } from './fixtures/local-output.ts';
+import { pngChunk } from './fixtures/media.ts';
 import { parse } from 'yaml';
 import { REPO_ROOT } from '../server/paths.ts';
 import { detectRemakeShots, resolveMediaBinaries, videoEncoderArgs } from '../server/media/ffmpeg.ts';
+import { writePortrait } from '../server/media/image-integrity.ts';
+import { inLibrary } from '../server/projects/library-scope.ts';
 import { exportProjectZip, importProjectZip } from '../server/projects/archive.ts';
 import { ProjectStore, writeJsonAtomic } from '../server/projects/store.ts';
 import { pickClosestDuration } from '../shared/model-capabilities.ts';
@@ -163,6 +169,164 @@ test('cast route registers a reusable material and an accessible portrait', asyn
   assert.ok((await photo.arrayBuffer()).byteLength);
   assert.equal(f.images.length, 1);
   assert.deepEqual(await f.store.listProjects(), []);
+});
+
+for (const size of [256, 512, 1024]) {
+  test('cast registers a ' + size + 'px portrait with unused final IDAT bytes', async t => {
+    const f = await fixture(t);
+    const pixels = new PNG({ width: size, height: size });
+    for (let i = 0; i < size * size; i++) {
+      pixels.data[i * 4] = i % size;
+      pixels.data[i * 4 + 1] = Math.floor(i / size);
+      pixels.data[i * 4 + 2] = 66;
+      pixels.data[i * 4 + 3] = 255;
+    }
+    const png = PNG.sync.write(pixels);
+    const payload = png.subarray(41, -16);
+    assert.equal(payload.length, png.readUInt32BE(33));
+    const final = Buffer.alloc(65_536);
+    assert.ok(payload.length < final.length);
+    payload.copy(final);
+    const source = Buffer.concat([png.subarray(0, 33), pngChunk('IDAT', final), png.subarray(-12)]);
+    f.provider.generateImage = async () => media(source, 'image/png');
+    const cast = await f.request('cast/generate', { description: 'A pilot' }, 201);
+    const photo = await f.app.request(cast.item.imageUrl);
+    assert.equal(photo.status, 200);
+    const decoded = PNG.sync.read(Buffer.from(await photo.arrayBuffer()));
+    assert.deepEqual([decoded.width, decoded.height], [size, size]);
+    assert.ok(decoded.data.equals(pixels.data));
+  });
+}
+
+function mockRename(t: TestContext, rename: (from: string, to: string) => Promise<void>) {
+  const attempt = t.mock.method(files, 'rename', rename);
+  syncBuiltinESMExports();
+  t.after(() => {
+    attempt.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return attempt;
+}
+
+for (const format of ['png', 'jpeg', 'webp']) {
+  for (const code of ['EBUSY', 'EPERM']) {
+    test(`cast registers and serves a ${format} portrait after Windows ${code}`, async t => {
+      const f = await fixture(t);
+      // FFmpeg can always decode WebP, but its encoder is optional.
+      let source = webp;
+      let size = [1, 1];
+      if (format !== 'webp') {
+        const file = path.join(f.root, 'source.' + format);
+        await exec(ffmpeg, ['-i', path.join(dir, 'ref.png'), '-frames:v', '1', file]);
+        source = await readFile(file);
+        size = [128, 96];
+      }
+      f.provider.generateImage = async () => media(source, 'image/' + format);
+      const rename = files.rename;
+      const attempts: string[] = [];
+      let restorePlatform: () => void;
+      mockRename(t, async (from, to) => {
+        if (path.basename(path.dirname(from)).startsWith('.opentv-portrait-')) {
+          attempts.push(from);
+          if (attempts.length === 1) {
+            const platform = t.mock.property(process, 'platform', 'win32');
+            restorePlatform = () => platform.mock.restore();
+            throw Object.assign(new Error(code), { code });
+          }
+          restorePlatform();
+        }
+        await rename(from, to);
+      });
+      const cast = await f.request('cast/generate', { description: 'A pilot', name: 'Pilot' }, 201);
+      assert.equal(attempts.length, 2);
+      assert.equal(attempts[1], attempts[0]);
+      const library = await f.request('library?kind=character&q=pilot');
+      assert.ok(library.items.some((item: { id: string }) => item.id === cast.item.id));
+      const photo = await f.app.request(cast.item.imageUrl);
+      assert.equal(photo.status, 200);
+      const decoded = PNG.sync.read(Buffer.from(await photo.arrayBuffer()));
+      assert.deepEqual([decoded.width, decoded.height], size);
+    });
+  }
+}
+
+for (const switched of [false, true]) {
+  test('portrait publication stops on ' + (switched ? 'a library change' : 'a permanent rename error'), async t => {
+    const { root, store } = await fixture(t);
+    const output = path.join(root, 'portrait.png');
+    await files.writeFile(output, 'previous');
+    const failure = Object.assign(new Error('missing'), { code: 'ENOENT' });
+    const stale = new Error('library changed');
+    t.mock.property(process, 'platform', 'win32');
+    const attempt = mockRename(t, async () => { throw failure; });
+    attempt.mock.mockImplementationOnce(async () => {
+      if (switched) t.mock.method(store.library, 'assertCurrent', () => { throw stale; });
+      throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+    });
+    await assert.rejects(inLibrary(store.library, () => writePortrait('unused', output, undefined, async (_, staged) => {
+      await files.writeFile(staged, image);
+      return { stderr: '' };
+    })), error => error === (switched ? stale : failure));
+    assert.equal(attempt.mock.callCount(), switched ? 1 : 2);
+    assert.equal(await readFile(output, 'utf8'), 'previous');
+  });
+}
+
+function blockCleanup(t: TestContext, prefix: string) {
+  const remove = files.rm;
+  const blocked = new Set<string>();
+  const cleanup = t.mock.method(files, 'rm', async (...args: Parameters<typeof remove>) => {
+    if (path.basename(String(args[0])).startsWith(prefix)) {
+      blocked.add(String(args[0]));
+      throw Object.assign(new Error(String(args[0])), { code: 'EBUSY' });
+    }
+    return remove(...args);
+  });
+  const warnings = t.mock.method(console, 'warn', () => {});
+  syncBuiltinESMExports();
+  t.after(async () => {
+    cleanup.mock.restore();
+    syncBuiltinESMExports();
+    for (const folder of blocked) await remove(folder, { recursive: true, force: true });
+  });
+  return () => {
+    assert.ok(blocked.size);
+    const messages = warnings.mock.calls.map(call => call.arguments.join(' ')).join('\n');
+    assert.match(messages, /EBUSY/);
+    for (const folder of blocked) assert.ok(!messages.includes(path.dirname(folder)));
+    if (prefix === 'opentv-png-') {
+      const options = cleanup.mock.calls.find(call => blocked.has(String(call.arguments[0])))?.arguments[1];
+      assert.ok(options?.recursive && (options.maxRetries ?? 0) > 0);
+    }
+  };
+}
+
+for (const prefix of ['.opentv-portrait-', 'opentv-png-']) {
+  test('a busy ' + prefix + ' directory does not orphan the saved portrait', async t => {
+    const f = await fixture(t);
+    f.provider.generateImage = async () => media(Buffer.concat([image, Buffer.alloc(70_000)]), 'image/png');
+    const checkWarning = blockCleanup(t, prefix);
+    const cast = await f.request('cast/generate', { description: 'A pilot', name: 'Pilot' }, 201);
+    const library = await f.request('library?kind=character&q=pilot');
+    assert.ok(library.items.some((item: { id: string }) => item.id === cast.item.id));
+    const photo = await f.app.request(cast.item.imageUrl);
+    assert.equal(photo.status, 200);
+    const decoded = PNG.sync.read(Buffer.from(await photo.arrayBuffer()));
+    assert.deepEqual([decoded.width, decoded.height], [128, 96]);
+    assert.ok(decoded.data.equals(PNG.sync.read(image).data));
+    checkWarning();
+  });
+}
+
+test('busy PNG input cleanup preserves the decoder error', async t => {
+  const input = path.join(dir, 'padded.png');
+  await files.writeFile(input, Buffer.concat([image, Buffer.alloc(70_000)]));
+  const checkWarning = blockCleanup(t, 'opentv-png-');
+  const failure = new Error('decoder failed');
+  await assert.rejects(writePortrait(input, path.join(dir, 'out.png'), 'png_pipe', async () => {
+    throw failure;
+  }), error => error === failure);
+  checkWarning();
 });
 
 test('direct URLs stream media by MIME, reject private redirects and enforce size before saving', async t => {

@@ -1,8 +1,13 @@
+import type { ScriptShot } from './types.ts';
+
 export type SceneLine = { speakerName: string; text: string; startSec: number; endSec: number };
 
 export function dialogueText(lines: SceneLine[]) {
   return lines.map(l => l.speakerName + '：' + l.text).join('\n');
 }
+
+// Subtracting shifted timestamps can put an exact 350 ms line just below the minimum.
+const DURATION_TOLERANCE_SEC = 1e-12;
 
 // Validate before the draft is committed or a project/paid job is created.
 export function lineProblem(lines: SceneLine[], seconds: number): string | undefined {
@@ -12,7 +17,7 @@ export function lineProblem(lines: SceneLine[], seconds: number): string | undef
       return '第 ' + (i + 1) + ' 句缺少说话人、台词或包含换行。';
     }
     if (!Number.isFinite(line.startSec) || !Number.isFinite(line.endSec) || line.startSec < last ||
-        line.endSec > seconds || line.endSec - line.startSec < 0.35) {
+        line.endSec > seconds || line.endSec - line.startSec < 0.35 - DURATION_TOLERANCE_SEC) {
       return '第 ' + (i + 1) + ' 句时间超出拍摄范围或与前句重叠。';
     }
     last = line.endSec;
@@ -56,4 +61,20 @@ export function sceneSound(lines: SceneLine[]) {
     lines.length ? '下面是普通话对白时间表。逐句照读一次，保留原有称呼，不念角色标签。按时间表绑定说话人与声线，画内只有说话人动嘴，内心独白和画外音不动嘴，其余人以动作回应。' : '无对白、无旁白。',
     ...lines.map(l => l.startSec + '–' + l.endSec + '秒 ' + l.speakerName + '：“' + l.text + '”'),
   ].join('\n');
+}
+
+export function shotScene(shot: { scene?: string; visualPrompt: string }) {
+  // Older shots may omit the field. An empty string is an explicitly cleared scene.
+  return shot.scene ?? shot.visualPrompt;
+}
+
+export function shotDialogue(shot: ScriptShot) {
+  return shot.lines?.length ? dialogueText(shot.lines) : shot.dialogue ?? '';
+}
+
+export function storyboardText(shots: readonly ScriptShot[]) {
+  return shots.map(shot => [
+    '#' + shot.index + ' ' + shot.title + ' (' + shot.durationSec + 's)',
+    shot.camera?.trim(), shotScene(shot).trim(), shotDialogue(shot).trim(),
+  ].filter(Boolean).join(' · ')).join('\n');
 }

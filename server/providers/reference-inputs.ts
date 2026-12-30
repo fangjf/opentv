@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { NodeValidationError, validationMessage } from '../../shared/node-validation.ts';
 import { videoDownloadAdaptRecoveryMessage } from '../../shared/video-download-error.ts';
 import { compatibleVideoProtocol } from '../../shared/compatible-provider.ts';
-import { referenceCounts, referenceIssue, referenceProtocol, unsupportedReferenceOptions, type ReferenceReview, type VideoReferences } from '../../shared/video-references.ts';
+import { referenceCounts, referenceImageIssue, referenceIssue, referenceProtocol, unsupportedReferenceOptions, type ReferenceReview, type VideoReferences } from '../../shared/video-references.ts';
 import type { ResolveModelContext } from './store.ts';
 import type { CanvasNodeData, ModelDescriptor, ProviderConfig } from '../../shared/types.ts';
 import { probeMedia, remakeFormats, resolveMediaBinaries } from '../media/ffmpeg.ts';
@@ -17,7 +17,7 @@ import { proxyOptions } from './compatible-proxy.ts';
 import { compatibleFetch, readCompatibleImage } from './compatible.ts';
 import { videoChannelHash } from './video-submission.ts';
 
-function invalid(code: 'FFMPEG_UNAVAILABLE' | 'UNSAFE_URL' | 'DOWNLOAD_FAILED' | 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' | 'video_ref_local' = 'video_ref_invalid'): never {
+function invalid(code: 'FFMPEG_UNAVAILABLE' | ReturnType<typeof referenceImageIssue> | 'UNSAFE_URL' | 'DOWNLOAD_FAILED' | 'video_ref_unsupported' | 'video_ref_invalid' | 'video_ref_https' | 'video_ref_local' = 'video_ref_invalid'): never {
   throw new NodeValidationError(validationMessage(code, 'en-US'), code);
 }
 
@@ -47,6 +47,9 @@ export function checkReferenceReview(model: ModelDescriptor, provider: ProviderC
 export async function preflightReferences(model: ModelDescriptor, provider: ProviderConfig, data: CanvasNodeData,
   context: ResolveModelContext, workflow: boolean, signal?: AbortSignal) {
   const { referenceImages = [], references } = context.videoInputs ?? {};
+  // Too many images is worth reporting before asking for a review that could never pass.
+  const issue = referenceImages.length && referenceImageIssue(data, model, referenceImages.length);
+  if (issue) invalid(issue);
   checkReferenceReview(model, provider, referenceImages.length, references, context.referenceReview);
   const aspect = data.aspectRatio ?? context.aspectRatio;
   if (!references || unsupportedReferenceOptions(data) ||

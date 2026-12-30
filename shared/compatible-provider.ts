@@ -1,6 +1,6 @@
 import { videoUpscaleBase, videoUpscaleProtocol } from './video-upscale.ts';
 import { isSyncHost, syncEndpoint } from './sync-lipsync.ts';
-import { compatibleApiBase, referenceBase, referenceProtocol } from './video-references.ts';
+import { agnesApiBase, compatibleApiBase, referenceBase, referenceProtocol } from './video-references.ts';
 import type { CompatibleProtocol, ModelDescriptor, ModelModality, ProviderConfig } from './types.ts';
 
 export const KEY_REQUIRED_PRESETS = new Set(['openrouter', 'openai', 'gemini', 'deepseek', 'new-api', 'volcengine-ark']);
@@ -36,10 +36,7 @@ export function isRunwayEndpoint(baseUrl: string) {
 }
 
 function isAgnesEndpoint(baseUrl: string): boolean {
-  const url = URL.parse(baseUrl);
-  return Boolean(url && !url.username && !url.password && !url.search && !url.hash &&
-    (url.origin === 'https://api.agnes-ai.cn' || url.origin === 'https://apihub.agnes-ai.com') &&
-    url.pathname.replace(/\/+$/, '') === '/v1');
+  return Boolean(agnesApiBase(URL.parse(baseUrl)));
 }
 
 export function agnesVideoResolutions(model: string, ratio?: string) {

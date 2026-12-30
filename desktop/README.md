@@ -64,7 +64,9 @@ during dependency installation, with a retry on the first platform link.
 
 The local server starts with shell and fixed system proxy settings while
 Electron resolves the active API host's HTTP and HTTPS routes, including
-PAC. IPC readiness, the local UI, settings and project list do not wait.
+PAC. IPC readiness, the local UI, settings, project list, home draft and
+project creation or linking do not wait. `proxy_wait` in the startup timing log records
+how long the answer took.
 When Chromium has not answered yet, remote API work and signed configuration
 refresh wait for a routing decision. The two-second lookup deadline starts
 after Electron is ready. An incomplete first lookup retries immediately
@@ -190,6 +192,37 @@ The sidecar writes to stderr. Each Electron profile records current paths in
 `layout.json` with `formatVersion: 1`. The app never migrates files at startup.
 Unknown versions and malformed manifests disable manual cleanup.
 
+### Project folders and migration
+
+In **Settings → General → Storage and cache → Projects and media**, choose
+**Switch only** to use a different library without copying projects, or
+**Migrate to a new folder** to copy the entire current library. Migration
+is available only in the standalone desktop app with a default or saved
+location. Remove `OPENTV_PROJECTS_DIR` and restart to use these controls.
+Pause sync and close external writers first.
+
+Choose a new empty folder on a fixed local drive. Existing `desktop.ini`,
+`Thumbs.db` and `.DS_Store` files stay in place, including on a name
+conflict. Review the source, destination, counts, required space and free
+space. Resolve file problems before starting. Editing pauses until the copy
+is verified and OpenTV restarts, or until cancellation restores the original
+library. External linked folders stay where they are.
+
+After an interruption, check the unfinished migration at launch or in
+Settings. Resume rechecks the library. Abandon removes only verifiable
+unchanged copies with intact originals. **Remove record only** leaves all
+files in place and ends automatic recovery. If a registered library is
+offline, reconnect it and reopen the pending migration to refresh the
+available actions. Otherwise only record removal is available.
+
+On restart, OpenTV either confirms the new library or reports the reason
+for returning to the original. Dismissing the result records its copy ID
+and revision in `projects-location.json.seen` independently of the server
+port. Open the old folder from the success dialog. Check projects,
+canvases and media before manually removing the old folder to reclaim
+space. OpenTV never deletes the old library. Packaged Windows C: to D:
+and macOS checks are listed in [desktop QA](../docs/qa/desktop-parity.md#p08).
+
 Release installers associate `.odtv` with the existing ZIP import format.
 To use it, rename an exported `.opendesign-tv.zip` archive to end in `.odtv`.
 Some OS handlers match only the final extension of legacy double suffixes.
@@ -235,10 +268,9 @@ On x86-64, install `patch` for the [FFmpeg vertical scaling fix](https://github.
 The build script verifies the patched file and ships the patch with the sources.
 Set MEDIA_JOBS for compiler parallelism (default 4). Build macOS with
 Xcode command-line tools and pkg-config. Both Mac builds set
-`MACOSX_DEPLOYMENT_TARGET=12.0` for all media dependencies, ffmpeg and
-ffprobe. [Electron's platform changes](https://www.electronjs.org/docs/latest/breaking-changes/)
-put the minimum at macOS 12 starting with Electron 38 and raise it to
-macOS 13 in Electron 44. This project pins Electron 43. Verify both binaries
+`MACOSX_DEPLOYMENT_TARGET=13.0` for all media dependencies, ffmpeg and
+ffprobe. [Electron 44 dropped macOS 12](https://www.electronjs.org/docs/latest/breaking-changes/#removed-macos-12-support),
+so the app requires macOS 13 (Ventura) or later. Verify both binaries
 with `xcrun vtool -show-build` on each Mac architecture before distribution.
 
 On Windows use MSYS2 UCRT64,
@@ -343,7 +375,7 @@ These are initial safety ceilings for heterogeneous runners. Review job
 logs and explain any intentional increase alongside the corresponding change.
 
 Before attestation and upload, `node desktop/scripts/check-package.mjs`
-checks every DMG (236 MB), updater ZIP (230 MB), NSIS installer (204 MB),
+checks every DMG (236 MB), updater ZIP (230 MB), NSIS installer (212 MB),
 AppImage (243 MB) and the packaged ASAR (1.85 MB). These decimal limits
 include one bundled resolver (see Video links above), about 5% over the previous 0.1.3-test.3 downloads and
 about 11% for the ASAR. The AppImage and ASAR references were built on
@@ -352,6 +384,11 @@ with `scripts/package-resources.json` from the same build. Review changes
 to shared resources separately from expected platform differences in media,
 Vela and H3. To refresh after review, serialize the result of
 `inventory('release/linux-unpacked/resources')` from the same script.
+
+Electron 45.8.2 raised the unsigned NSIS installer to 205,507,579 bytes, from
+197,211,064 for the signed 0.1.14 installer. Electron's own Windows archive grew
+by 6,924,265 bytes, mainly `resources.pak` and the main executable, so the NSIS
+limit is 212 MB. That keeps about 3% of headroom, as before.
 
 Only an external development API uses HTTP readiness checks. The bundled
 sidecar announces its bound origin over IPC. A single supervisor starts
@@ -394,12 +431,19 @@ are silent. Development builds and packages with `update_channel=none` skip chec
 - Developer ID signed Macs and installed Windows NSIS builds download
   updates in the background. A silent notification appears once per
   version when ready. A changed or withdrawn offer invalidates the download.
+  **Later** hides the reminder but still installs on quit. **Skip this version**
+  in the card or restart dialog saves the exact version in the Electron profile
+  (`deferred-update.txt`). It suppresses automatic installation on quit and
+  Windows startup, including recovery after a power loss. A newer offer appears
+  normally. Use **Check for Updates** to install a skipped version explicitly.
+  A feed or signed minimum above the running version takes precedence.
   Installation requires a fresh online check. Quit normally to install the update, or click the
   notification to restart now. Both paths use the existing canvas save
   and sidecar shutdown sequence. Once a background update is verified,
   the macOS application menu also offers **Restart to Install** with the
   staged version, even if notifications are off. Closing the last Mac
-  window leaves the app running, so use **Quit** to install on exit.
+  window can install a pending update when idle. Otherwise the app stays open.
+  On Windows and Linux, closing the main window requests a full quit.
 - OpenTV checks the running Mac app once per process with `codesign` and waits for Squirrel
   to verify and stage the update only after that final check. Unsigned and ad-hoc Mac builds skip checks.
   Keep the main executable named `OpenTV` in both the DMG and ZIP. ShipIt
@@ -423,6 +467,18 @@ has no visible native Help menu. On macOS and Linux, use **Settings → About**
 or select **Check for Updates…** in the macOS application menu or Linux Help
 menu. About shows the running desktop version until you restart.
 
+If a canvas save fails or takes longer than 7.5 seconds, **Stay** keeps
+the editor open. **Keep draft and leave** is available only when the desktop
+can read a valid recovery draft for the editor. This snapshot can be older
+than the latest edit. Reopen the same profile, account and project folder
+to restore it. **Discard permanently and leave** removes the draft.
+Without a verified draft, leaving can permanently lose unsaved changes.
+
+Quit and relaunch ask before interrupting active work or proceeding with
+unknown task status. Update restarts require an idle service. The sidecar
+checks jobs, workflows, agent turns and pending writes before pausing new
+API and MCP writes. A cancelled installation resumes writes.
+
 Below the minimum supported version, the app waits for generation and agent
 turns to finish, leaving the canvas available to review or cancel work. Once
 idle it prompts for a save and restart, manual download or quit. A withdrawn
@@ -437,7 +493,14 @@ even if previously skipped.
 Run `npm --prefix desktop run test:updates` for offline simulations.
 The candidate builds never publish. For future release testing, retain the
 matching installers, block maps, signed Mac ZIPs and latest*.yml metadata.
-Combine both Mac ZIP entries in one latest-mac.yml before distribution.
+The release script combines both Mac ZIP entries in one latest-mac.yml and
+sets `minimumSystemVersion: 22.0.0`, the Darwin version of macOS 13. Installed
+apps on macOS 12 (Darwin 21) then skip the update and keep their version.
+A mandatory minimum bypasses that skip, and its dialog always links to the
+latest installer. Before releasing a version that needs macOS 13, clear any
+inherited `min_version` and the remote `minAppVersion`. While that version is
+the latest, set neither: any macOS 12 app below the minimum would be told to
+install a DMG it cannot open.
 Validate an upgrade from an older installed version on each OS with a
 controlled feed before enabling public distribution.
 
@@ -504,10 +567,9 @@ Apple silicon builds default to GitHub-hosted `macos-15`. Stable releases
 can also use `macos-26`. Before checkout and signing, the attested jobs
 require `runner.environment` to be `github-hosted`, so every public
 attestation passes `gh attestation verify --deny-self-hosted-runners`.
-Blacksmith's `blacksmith-6vcpu-macos-15` and the persistent
-`opentv-macos-arm64` Mac minis remain available for candidates but never
-mint public attestations. Persistent minis reject signed builds and never write the R2 release cache. PR previews keep
-GitHub's `macos-15`. [Verify release attestations](../docs/releasing-desktop.md#验证安装包来源和-sbom)
+The persistent `opentv-macos-arm64` Mac minis can build unsigned candidates
+but cannot sign builds, mint public attestations or write the R2 release cache.
+PR previews use GitHub’s `macos-15`. [Verify release attestations](../docs/releasing-desktop.md#验证安装包来源和-sbom)
 against the candidate workflow and the protected release tag.
 Intel builds use GitHub's `macos-15-intel` so media tools, the Vela CLI and
 packaged smoke tests all run on the target architecture.
@@ -544,7 +606,7 @@ Without notarization, Gatekeeper may reject the download. The workflow
 logs the `spctl` assessment without failing the build. With notarization,
 the app must pass `xcrun stapler validate` and Gatekeeper must report
 `Notarized Developer ID`. Signed builds also verify the packaged binaries'
-architecture and check that FFmpeg and ffprobe target macOS 12.0.
+architecture and check that FFmpeg and ffprobe target macOS 13.0.
 Check Gatekeeper on a fresh Mac
 and test the actual downloaded DMG and extracted ZIP on both chips.
 

@@ -658,6 +658,7 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
   await pollPage.setRequestInterception(true);
   let pollPaymentStatus: 'awaiting_payment' | 'expired' | 'paid' | 'error_503' = 'expired';
   let statusPollCount = 0;
+  let checkoutCount = 0;
   pollPage.on('request', req => {
     const target = new URL(req.url());
     const respond = (data: unknown, status = 200) =>
@@ -673,6 +674,7 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
       return void respond({ workspaceId: 'A', workspaceName: 'Studio A', balanceCents: 0, canRecharge: true });
     }
     if (target.pathname === '/api/billing/recharge' && req.method() === 'POST') {
+      checkoutCount += 1;
       return void respond({
         mode: 'direct',
         operationId: '11111111-2222-4333-8444-555555555577',
@@ -700,7 +702,7 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
         return { ok: true };
       },
     } });
-    // Compress 5s/15s/30s/60s checkout polling delays so the 60s cap finishes within ~100ms in test,
+    // Compress the 5s/15s/30s/60s checkout polling delays,
     // without accelerating the 4200ms info toast auto-dismiss timer.
     const realDateNow = Date.now.bind(Date);
     let virtualOffset = 0;
@@ -708,6 +710,8 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
     const realSetTimeout = window.setTimeout.bind(window);
     window.setTimeout = ((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
       const ms = typeof delay === 'number' ? delay : 0;
+      // After the last response, balance polling returns to its normal five-minute interval.
+      if (ms === 5 * 60_000) document.documentElement.dataset.balancePolling = 'regular';
       if (ms >= 4_300 && ms <= 60_000) {
         return realSetTimeout(() => {
           virtualOffset += ms;
@@ -721,13 +725,17 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
   await pollPage.waitForSelector('.tv-wallet strong');
   await pollPage.waitForSelector('.tv-packs .tv-pay:not(:disabled)');
 
+  async function returnFromCheckout() {
+    await webPage.bringToFront();
+    await pollPage.evaluate(() => { delete document.documentElement.dataset.balancePolling; });
+    await pollPage.bringToFront();
+    await pollPage.waitForFunction(() => document.documentElement.dataset.balancePolling === 'regular');
+  }
+
   // Expired order stops polling on first check with no toast.
   await pollPage.click('.tv-packs .tv-pay');
   await pollPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_poll_test');
-  await webPage.bringToFront();
-  await pollPage.bringToFront();
-  await pollPage.waitForFunction(() => true);
-  await new Promise(resolve => setTimeout(resolve, 120));
+  await returnFromCheckout();
   assert.equal(statusPollCount, 1);
   assert.equal(await pollPage.$('.otv-toast'), null);
 
@@ -737,10 +745,7 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
   await pollPage.evaluate(() => { delete document.documentElement.dataset.opened; });
   await pollPage.click('.tv-packs .tv-pay');
   await pollPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_poll_test');
-  await webPage.bringToFront();
-  await pollPage.bringToFront();
-  await pollPage.waitForFunction(() => true);
-  await new Promise(resolve => setTimeout(resolve, 220));
+  await returnFromCheckout();
   assert.equal(statusPollCount, 5); // immediate on focus + 5s + 15s + 30s + 60s
   assert.equal(await pollPage.$('.otv-toast'), null);
 
@@ -750,8 +755,7 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
   await pollPage.evaluate(() => { delete document.documentElement.dataset.opened; });
   await pollPage.click('.tv-packs .tv-pay');
   await pollPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_poll_test');
-  await webPage.bringToFront();
-  await pollPage.bringToFront();
+  await returnFromCheckout();
   await pollPage.waitForFunction(() =>
     /Payment is being confirmed/.test(document.querySelector('.otv-toast[data-variant="info"]')?.textContent ?? ''));
   assert.equal(statusPollCount, 5);
@@ -765,11 +769,13 @@ test('Pricing stashes pending amount while signed out and resumes in native or w
   statusPollCount = 0;
   await pollPage.click('.tv-packs .tv-pay');
   await pollPage.waitForFunction(() => document.documentElement.dataset.opened === 'https://checkout.stripe.com/c/pay/cs_poll_test');
-  await webPage.bringToFront();
-  await pollPage.bringToFront();
+  await returnFromCheckout();
   await pollPage.waitForFunction(() =>
     /Payment is being confirmed/.test(document.querySelector('.otv-toast[data-variant="info"]')?.textContent ?? ''));
   assert.equal(statusPollCount, 5);
+  assert.equal(checkoutCount, 4);
+  assert.equal(desktopRecharges.length, 1);
+  assert.equal(webRecharges.length, 2); // One direct checkout and one console intent.
 });
 
 test('Pricing preserves idempotency across failed amount switches, clears cancelled async login stashes, and recovers from order_conflict / 502', async t => {

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import JSZip from 'jszip';
 import { createDesktopArchive } from '../desktop/src/diagnostic-archive.ts';
-import { gpuSnapshot } from '../desktop/src/gpu-snapshot.ts';
+import { gpuContext, gpuSnapshot } from '../desktop/src/gpu-snapshot.ts';
 import { incidentId } from '../desktop/src/diagnostics.ts';
 import { sidecarArchive } from '../desktop/src/sidecar-network.ts';
 import { createSessionHealth } from '../desktop/src/sessionHealth.ts';
@@ -197,20 +197,20 @@ test('Sentry events include bounded OS and active GPU fields without machine or 
   let gpu: ReturnType<typeof gpuSnapshot> | undefined;
   const reporter = createReporter({
     dir: fixture(t), version: '0.1.4', channel: 'stable', ids: {}, dsn: 'https://public@example.invalid/1',
-    allowed: () => true, hasDump: () => false, gpu: () => gpu,
+    allowed: () => true, hasDump: () => false, gpu: () => gpuContext(gpu),
     transport: async (_, init) => {
       events.push(String(init?.body));
       return new Response(null, { status: 200 });
     },
   });
-  const capture = () => reporter.capture('gpu', 'crashed', { name: 'Error', locations: [] }, 'ABCD-EFGH', true);
-  capture();
+  const capture = (name: string) => reporter.capture('gpu', 'crashed', { name, locations: [] }, 'ABCD-EFGH', true);
+  capture('Error');
   gpu = gpuSnapshot({ private: 'private' }, { gpuDevice: [
     { active: false, vendorId: 1, deviceId: 2 }, { active: true, vendorId: 4318, deviceId: 123, driverVersion: '32.1', name: 'private' },
   ] });
-  capture();
+  capture('TypeError');
   gpu = gpuSnapshot({}, { gpuDevice: [{ active: true, vendorId: -1, deviceId: Infinity, driverVersion: 'private' }] });
-  capture();
+  capture('RangeError');
   await reporter.flush();
   const payloads = events.map(body => JSON.parse(body.split('\n')[2])).filter(event => event.event_id);
   assert.equal(payloads.length, 3);

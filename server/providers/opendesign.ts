@@ -31,11 +31,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { emitEvent } from '../events.ts';
 import { findExecutable, pathCandidates } from '../executables.ts';
 import { validateProviderMediaInput } from '../media/validate-media.ts';
-import { MissingProviderCredentialsError, VideoPendingError, VideoRecoveryAccessError } from './errors.ts';
+import { knownFailure, MissingProviderCredentialsError, VideoPendingError, VideoRecoveryAccessError } from './errors.ts';
 import { REPO_ROOT } from '../paths.ts';
 import type { VideoSpec } from '../../shared/workflow-scope.ts';
 import { canUsePersonalSummary } from '../../shared/workspace-billing.ts';
-import { extractRequiredCredits, mediaLimitMessage, type MediaLimit } from '../../shared/media-limit.ts';
+import { extractRequiredCredits, isTechnicalTransportDetail, mediaLimitMessage, type MediaLimit } from '../../shared/media-limit.ts';
 import type { LinkBilling } from '../../shared/link-billing.ts';
 import {
   cleanOpenDesignOutboundUrl,
@@ -83,7 +83,8 @@ import {
   amrFetch,
   parseUpstreamAvailability,
 } from './link.ts';
-import { mimeTypeFromPath, type ChatMessage } from './atlascloud.ts';
+import { type ChatMessage } from './atlascloud.ts';
+import { detectBufferMimeType, knownMimeTypeFromPath, sniffBufferMimeType } from './media-mime.ts';
 import {
   buildOpenDesignVideoQueueKey,
   getOpenDesignVideoQueue,
@@ -758,6 +759,11 @@ async function fetchWorkspaceAndBillingState(params: {
   };
 }
 
+export function cachedFundingSnapshot(token?: string, workspaceId?: string) {
+  if (token !== undefined && (cachedStatus?.token !== token || cachedStatus.status.workspaceId !== workspaceId)) return;
+  return cachedStatus?.status.billing;
+}
+
 export function getCachedAccountUserId(): string | null {
   if (!cachedStatus?.status.signedIn) return null;
   return cachedStatus.status.userId ?? null;
@@ -1040,14 +1046,8 @@ export async function getAccountBalanceUsd(
   const account = await getAccountStatus(false, options);
   if (!account.signedIn) return null;
   if (expectedScope !== undefined && account.accountScope !== expectedScope) return null;
-  if (
-    account.billing &&
-    typeof account.billing.balanceUsd === 'number' &&
-    Number.isFinite(account.billing.balanceUsd) &&
-    account.billing.balanceUsd >= 0
-  ) {
-    return account.billing.balanceUsd;
-  }
+  const balance = account.billing?.balanceUsd;
+  if (typeof balance === 'number' && Number.isFinite(balance) && balance >= 0) return balance;
   if (!account.connectorInstalled || !canUsePersonalSummary(account)) return null;
   if (pendingBalance?.account !== account) {
     pendingBalance = { account, result: readAvailableBalance(account) };
@@ -2419,7 +2419,7 @@ export function deriveOpenDesignUploadKeys(
   };
 }
 
-async function uploadOpenDesignReference(
+export async function uploadOpenDesignReference(
   apiBase: string,
   token: string,
   input: string | Buffer,
@@ -2430,34 +2430,28 @@ async function uploadOpenDesignReference(
   modality: 'image' | 'video' | 'audio' = 'image',
 ): Promise<string> {
   const { bytes, mimeType } = await generationStep('read', async () => {
+    const mediaKind = slot.startsWith('video') ? 'video' : slot.startsWith('audio') ? 'audio' : 'image';
     let bytes: Buffer;
-    let mimeType = 'image/png';
+    let mimeType = '';
     if (Buffer.isBuffer(input)) {
       bytes = input;
+      mimeType = detectBufferMimeType(bytes, mediaKind);
     } else if (/^data:([^;]+);base64,(.+)$/i.test(input)) {
       const m = /^data:([^;]+);base64,(.+)$/i.exec(input)!;
       mimeType = m[1];
       bytes = Buffer.from(m[2], 'base64');
     } else if (/^https?:\/\//i.test(input)) {
       const fetched = await fetch(input, { signal });
-      if (!fetched.ok) throw new Error(`Failed to fetch reference image (${fetched.status})`);
-      mimeType = fetched.headers.get('content-type')?.split(';')[0] || 'image/png';
+      if (!fetched.ok) throw new Error(`Failed to fetch reference ${mediaKind} (${fetched.status})`);
       bytes = Buffer.from(await fetched.arrayBuffer());
+      const ct = fetched.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+      mimeType = sniffBufferMimeType(bytes, mediaKind) || (ct && !/^(?:application|binary)\/octet-stream$/.test(ct) ? ct : '') || detectBufferMimeType(bytes, mediaKind);
     } else {
       bytes = await readFile(input);
-      mimeType = mimeTypeFromPath(input);
+      mimeType = sniffBufferMimeType(bytes, mediaKind) || knownMimeTypeFromPath(input) || detectBufferMimeType(bytes, mediaKind);
     }
-
-    const label = typeof input === 'string' && !/^(?:https?:|data:)/i.test(input)
-      ? path.basename(input)
-      : slot;
-    const mediaKind = slot.startsWith('video')
-      ? 'video'
-      : slot.startsWith('audio')
-        ? 'audio'
-        : 'image';
+    const label = typeof input === 'string' && !/^(?:https?:|data:)/i.test(input) ? path.basename(input) : slot;
     await validateProviderMediaInput(bytes, mediaKind, { signal, label });
-
     return { bytes, mimeType };
   });
   return generationStep('upload', async () => {
@@ -2477,7 +2471,7 @@ async function uploadOpenDesignReference(
     if (!createRes.ok) {
       if (createRes.status === 401 || createRes.status === 402 || createRes.status === 403 || createRes.status === 429) {
         const errText = await createRes.text().catch(() => '');
-        throw new OpenDesignMediaError(modality, createRes.status, errText);
+        throw new OpenDesignMediaError(modality, createRes.status, errText, workspaceId);
       }
       throw new Error(`OpenDesign upload init failed (HTTP ${createRes.status})`);
     }
@@ -2505,7 +2499,7 @@ async function uploadOpenDesignReference(
     if (!commitRes.ok) {
       if (commitRes.status === 401 || commitRes.status === 402 || commitRes.status === 403 || commitRes.status === 429) {
         const errText = await commitRes.text().catch(() => '');
-        throw new OpenDesignMediaError(modality, commitRes.status, errText);
+        throw new OpenDesignMediaError(modality, commitRes.status, errText, workspaceId);
       }
       throw new Error(`OpenDesign upload commit failed (HTTP ${commitRes.status})`);
     }
@@ -2567,13 +2561,13 @@ export class OpenDesignMediaError extends Error { readonly phase: 'submit' | 'po
     const code = phase === 'download' ? undefined : status === 402 ? 'insufficient_balance' : status === 403 && !blocked ? 'tier_limit_exceeded' : limit;
     const requiredCredits = code === 'insufficient_balance' ? extractRequiredCredits(errText) : undefined;
     const baseMessage = mediaLimitMessage(code, false);
+    const transportBusyMsg = [502, 503, 504].includes(status) && isTechnicalTransportDetail(errText)
+      ? `OpenDesign ${modality} ${phase} HTTP ${status}: service_busy` : undefined;
     const unknownState = status === 409 ? parseUnknownRequestState(errText, modality) : undefined;
-    const message = blocked
-      ? '内容未通过审核，请调整后再试。'
+    const message = blocked ? '内容未通过审核，请调整后再试。' : transportBusyMsg
+      ? transportBusyMsg
       : baseMessage
-        ? requiredCredits
-          ? `${baseMessage} (Required credits: ${requiredCredits})`
-          : baseMessage
+        ? requiredCredits ? `${baseMessage} (Required credits: ${requiredCredits})` : baseMessage
         : unknownState?.isUnknownState
           ? unknownState.taskId
             ? `OpenDesign ${modality} submission state is pending confirmation (task ${unknownState.taskId}). Do not resubmit blindly — recover or retry after confirmation. 云端提交状态待确认（任务 ID：${unknownState.taskId}），请勿重复下单，稍后可按任务 ID 恢复。`
@@ -2581,7 +2575,7 @@ export class OpenDesignMediaError extends Error { readonly phase: 'submit' | 'po
           : `OpenDesign ${modality} ${phase} HTTP ${status}: ${errText.slice(0, 300)}`;
     super(rejectedImage ? inputImageMessage : message);
     if (rejectedImage) this.code = inputImageCode;
-    this.phase = phase;
+    this.phase = phase; if (unknownState?.isUnknownState) knownFailure(this, 'order_unconfirmed');
     this.policyCategory = policy;
     this.limitCode = limit;
     this.status = status;
@@ -2615,7 +2609,7 @@ export function createOpenDesignTaskFailureError(
   const rawSerialized = JSON.stringify(taskError ?? {});
   const detail = rawMessage || rawSerialized;
   if (isInputImageRejection(rawSerialized)) {
-    return new OpenDesignMediaError(modality, 200, rawSerialized, undefined, undefined, 'poll');
+    return knownFailure(new OpenDesignMediaError(modality, 200, rawSerialized, undefined, undefined, 'poll'), 'upstream_task_failed');
   }
 
   if (
@@ -2623,7 +2617,7 @@ export function createOpenDesignTaskFailureError(
     rawCode === 'insufficient_credits' ||
     /insufficient[_\s]*(balance|credits?)/i.test(rawMessage)
   ) {
-    return new OpenDesignMediaError(modality, 402, rawSerialized);
+    return knownFailure(new OpenDesignMediaError(modality, 402, rawSerialized), 'upstream_task_failed');
   }
   if (
     rawCode === 'tier_limit_exceeded' ||
@@ -2632,15 +2626,15 @@ export function createOpenDesignTaskFailureError(
     rawCode === 'not_entitled' ||
     /tier[_\s]*limit[_\s]*exceeded/i.test(rawMessage)
   ) {
-    return new OpenDesignMediaError(modality, 403, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 403, detail), 'upstream_task_failed');
   }
   if (['unauthorized', 'auth_expired', 'invalid_token', 'token_expired'].includes(rawCode)) {
-    return new OpenDesignMediaError(modality, 401, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 401, detail), 'upstream_task_failed');
   }
   if (['rate_limited', 'rate_limit_exceeded', 'too_many_requests'].includes(rawCode)) {
-    return new OpenDesignMediaError(modality, 429, detail);
+    return knownFailure(new OpenDesignMediaError(modality, 429, detail), 'upstream_task_failed');
   }
-  return new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`);
+  return knownFailure(new Error(`OpenDesign task ${taskStatus}: ${rawSerialized}${taskRef ?? ''}`), 'upstream_task_failed');
 }
 
 function elapsedSeconds(elapsedMs: number): number {
@@ -2735,7 +2729,7 @@ async function pollOpenDesignTask(
       return task;
     }
     if (['failed', 'expired', 'cancelled', 'canceled'].includes(String(task.status))) {
-      currentGeneration()?.taskFailed(task.error?.code ?? task.error);
+      currentGeneration()?.taskFailed(task.error?.code ?? task.error ?? task.status);
       await onFailed?.(videoCost(task));
       // Support can find failed media without collecting a prompt or credentials.
       const id = new URL(taskUrl).pathname.split('/').pop();
@@ -2932,21 +2926,20 @@ async function collectImage(imageTaskId: string, auth: VideoAuth, opts: import('
   };
 }
 
-function checkVideoImages(
-  modelId: string,
-  frames: number,
-  references: number,
-  model?: ModelDescriptor,
-  hasVideoInput = false,
-) {
+export function videoImageLimitError(modelId: string, count: number, model?: ModelDescriptor) {
+  const limit = model?.capabilities?.maxInputImages;
+  if (limit !== undefined && count > limit) {
+    return `${model?.displayName || modelId} 最多支持 ${limit} 张输入图片，请移除多余图片、关闭角色一致性参考或切换模型。`;
+  }
+}
+
+function checkVideoImages(modelId: string, frames: number, references: number, model?: ModelDescriptor, hasVideoInput = false) {
   if (frames && references) {
     const conflict = videoFrameReferenceError(`opendesign:${modelId}`, model);
     if (conflict) throw new Error(conflict);
   }
-  const limit = model?.capabilities?.maxInputImages;
-  if (limit !== undefined && frames + references > limit) {
-    throw new Error(`${model?.displayName || modelId} 最多支持 ${limit} 张输入图片，请移除多余图片、关闭角色一致性参考或切换模型。`);
-  }
+  const limitError = videoImageLimitError(modelId, frames + references, model);
+  if (limitError) throw new Error(limitError);
   if (
     references > 0 &&
     !frames &&

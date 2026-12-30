@@ -3,11 +3,17 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as httpServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { launchBrowser, type TestBrowser } from './helpers/browser.ts';
 import type { OpenTvServerHandle } from '../server/index.ts';
+
+async function testHome(t: TestContext, prefix: string) {
+  const home = await mkdtemp(path.join(os.tmpdir(), prefix));
+  t.mock.method(os, 'homedir', () => home);
+  return home;
+}
 
 test('browser confirms and aborts real embedded turns over HTTP and SSE', { timeout: 30_000 }, async (t) => {
   const chrome = process.env.CHROME_PATH;
@@ -15,7 +21,7 @@ test('browser confirms and aborts real embedded turns over HTTP and SSE', { time
   if (!chrome || !existsSync(chrome) || !existsSync(path.join(webDistDir, 'index.html'))) {
     return t.skip('Requires CHROME_PATH and a built web UI');
   }
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-pi-browser-'));
+  const home = await testHome(t, 'opentv-pi-browser-');
   const env = { ...process.env };
   const amr = path.join(home, '.amr');
   Object.assign(process.env, {
@@ -86,7 +92,7 @@ test('browser confirms and aborts real embedded turns over HTTP and SSE', { time
   const { createServer } = await import('../server/index.ts');
   handle = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
-    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, webDistDir,
+    templatesPath: path.join(home, 'templates.json'), jobLimits: { tempRoot: home }, enableWatcher: false, webDistDir,
   });
   const { url } = await handle.listen(0, '127.0.0.1');
   browser = await launchBrowser(t, { executablePath: chrome, args: ['--no-sandbox', '--disable-gpu'] });
@@ -227,11 +233,11 @@ test('browser confirms and aborts real embedded turns over HTTP and SSE', { time
 });
 
 test('settings preserve valid permission defaults across patches', async t => {
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-permission-'));
+  const home = await testHome(t, 'opentv-permission-');
   const { createServer } = await import('./fixtures/server.ts');
   const handle = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
-    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+    templatesPath: path.join(home, 'templates.json'), jobLimits: { tempRoot: home }, enableWatcher: false, writeRuntimeState: false,
   });
   t.after(async () => {
     await handle.close();
@@ -277,7 +283,7 @@ test('first stage messages and setup replay persist the actual session destinati
   if (!chrome || !existsSync(chrome) || !existsSync(path.join(webDistDir, 'index.html'))) {
     return t.skip('Requires CHROME_PATH and a built web UI');
   }
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-first-stage-'));
+  const home = await testHome(t, 'opentv-first-stage-');
   const env = { ...process.env };
   Object.assign(process.env, {
     HOME: home, USERPROFILE: home, LOCALAPPDATA: home, XDG_CONFIG_HOME: home,
@@ -286,7 +292,7 @@ test('first stage messages and setup replay persist the actual session destinati
   const { createServer } = await import('../server/index.ts');
   const handle = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
-    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, webDistDir,
+    templatesPath: path.join(home, 'templates.json'), jobLimits: { tempRoot: home }, enableWatcher: false, webDistDir,
   });
   const { url } = await handle.listen(0, '127.0.0.1');
   const browser = await launchBrowser(t, { executablePath: chrome, args: ['--no-sandbox', '--disable-gpu'] });
@@ -715,7 +721,7 @@ test('legacy Stage3D clears the stored prompt on acceptance across reloads while
   if (!chrome || !existsSync(chrome) || !existsSync(path.join(webDistDir, 'index.html'))) {
     return t.skip('Requires CHROME_PATH and a built web UI');
   }
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-stage-stream-'));
+  const home = await testHome(t, 'opentv-stage-stream-');
   const env = { ...process.env };
   const amr = path.join(home, '.amr');
   Object.assign(process.env, {
@@ -773,7 +779,7 @@ test('legacy Stage3D clears the stored prompt on acceptance across reloads while
   const { createServer } = await import('../server/index.ts');
   handle = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
-    templatesPath: path.join(home, 'templates.json'), enableWatcher: false, webDistDir,
+    templatesPath: path.join(home, 'templates.json'), jobLimits: { tempRoot: home }, enableWatcher: false, webDistDir,
   });
   const { url } = await handle.listen(0, '127.0.0.1');
   const { project } = await handle.store.createProject({ name: 'Stage' });

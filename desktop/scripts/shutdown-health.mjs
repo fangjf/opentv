@@ -221,6 +221,8 @@ export function testShutdownHealth(desktopFixture) {
       else f.electron.powerMonitor.emit('shutdown');
       const marker = read(f.marker);
       assert.equal(marker.state, 'exited');
+      assert.equal(f.electron.crashOptions.globalExtra['sentry[tags][product_domain]'], 'opentv');
+      assert.equal(f.electron.crashOptions.globalExtra['sentry[tags][app]'], 'desktop');
       assert.equal(marker.incidentId, f.electron.crashOptions.globalExtra['sentry[tags][incident_id]']);
       assert.ok(Number.isSafeInteger(marker.durationMs));
       assert.ok(Date.parse(read(session).end));

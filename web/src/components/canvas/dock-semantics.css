@@ -2,6 +2,19 @@
  * Uses strictly --otv-* and --od-* semantic tokens (zero literal colors, zero backdrop-filter).
  */
 
+/* Keep the drop target visible while moving a card or panning the stage. */
+@media (prefers-reduced-motion: no-preference) {
+  .otv-flow-wrap :is(.otv-param-dock-wrap, .otv-node-actions) {
+    transition: opacity 100ms ease;
+  }
+}
+
+.otv-flow-wrap[data-pointer-held]:has(.react-flow__pane.dragging, .react-flow__node.dragging)
+  :is(.otv-param-dock-wrap:not([data-expanded='true']), .otv-node-actions) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* ==================== Node Empty States (LibTV-Inspired) ==================== */
 .otv-media-empty.otv-media-empty-rich {
   max-height: none;

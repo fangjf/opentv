@@ -1,3 +1,4 @@
+import { compatibleImageCount } from '../shared/compatible-image-inputs.ts';
 import { PNG } from 'pngjs';
 import { maskDestination } from '../shared/image-mask.ts';
 import assert from 'node:assert/strict';
@@ -11,11 +12,11 @@ import { loadGraphModels } from '../server/projects/account-models.ts';
 import { evaluateCanvasNodeAvailability } from '../web/src/components/canvas/nodeModelAvailability.ts';
 import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { generateCompatibleImage } from '../server/providers/compatible.ts';
-import { WorkflowExecutor } from '../server/workflows/executor.ts';
-import { collectConsumedNodeMediaRefs, validateCanvasNodeInputs } from '../shared/node-validation.ts';
+import { WorkflowExecutor, type ProviderGatewayLike } from '../server/workflows/executor.ts';
+import { collectCanvasMediaRefs, collectConsumedNodeMediaRefs, validateCanvasNodeInputs } from '../shared/node-validation.ts';
 import { compatibleImageSpec } from '../shared/ark-image.ts';
 import type { CanvasNode, ModelDescriptor } from '../shared/types.ts';
-import { makeValidJpeg, makeValidPng } from './fixtures/media.ts';
+import { makeValidJpeg, makeValidPng, VALID_MP4_BUFFER } from './fixtures/media.ts';
 
 const model = 'gpt-image-2';
 const providerId = 'relay';
@@ -134,6 +135,94 @@ test('invalid or missing inputs, oversize batches, cancellation and failed autho
   assert.deepEqual(events, []);
 });
 
+for (const [type, mode, refAssetPath] of [['image', 'upscale', false], ['video', 'text-to-video', 0]] as const) {
+  test(mode + ' ignores unused malformed locked paths', async t => {
+    const { store } = await setup(t);
+    const { project, canvas } = await store.createProject({ name: mode });
+    const ids = [project.id, canvas.id] as const;
+    const source = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'source.png', kind: 'image' });
+    const { node } = await store.addNode(...ids, { type, data: { mode, prompt, model: type === 'image' ? 'atlascloud/image-upscaler' : 'clip',
+      inputAssets: type === 'image' ? [source] : [] } });
+    await store.updateProject(project.id, { entities: [{ id: 'actor', kind: 'character', name: 'Actor',
+      description: '', visualPrompt: '', refAssetPath: refAssetPath as unknown as string }] });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+    const calls: (string[] | undefined)[] = [];
+    const executor = new WorkflowExecutor(store, {
+      async generateImage({ imagePaths }) {
+        calls.push(imagePaths);
+        return { outputs: [{ buffer: png, mimeType: 'image/png' }], model: 'atlascloud/image-upscaler' };
+      },
+      async generateVideo({ referenceImagePaths }) {
+        calls.push(referenceImagePaths);
+        return { outputs: [{ buffer: VALID_MP4_BUFFER, mimeType: 'video/mp4' }], model: 'clip' };
+      },
+    } satisfies Pick<ProviderGatewayLike, 'generateImage' | 'generateVideo'> as ProviderGatewayLike);
+    await executor.runNode(...ids, node.id);
+    assert.deepEqual(calls, [type === 'image' ? [await store.resolveAssetAbsolutePath(project.id, source.relativePath)] : []]);
+  });
+}
+
+test('malformed locked paths cannot crash image counting or dispatch an edit', async t => {
+  const { store, executor, calls } = await setup(t);
+  const { project, canvas } = await store.createProject({ name: 'Invalid reference' });
+  const ids = [project.id, canvas.id] as const;
+  const source = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'source.png', kind: 'image' });
+  const { node } = await store.addNode(...ids, { type: 'image', data: { model, providerId, prompt, mode: 'image-to-image', inputAssets: [source] } });
+  const locked = await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+  for (const refAssetPath of [42, false, 0, {}]) {
+    const entities = [{ id: 'actor', kind: 'character' as const, name: 'Actor', description: '', visualPrompt: '',
+      refAssetPath: refAssetPath as unknown as string }];
+    assert.equal(compatibleImageCount(node, locked, undefined, entities), 1);
+    assert.deepEqual(collectCanvasMediaRefs(locked, entities).map(ref => ref.relativePath), [source.relativePath]);
+    assert.deepEqual(collectConsumedNodeMediaRefs(locked, node, { entities }).map(ref => ref.relativePath), [source.relativePath]);
+    await store.updateProject(project.id, { entities });
+    await assert.rejects(executor.runNode(...ids, node.id), { code: 'media_input_corrupt' });
+  }
+  assert.equal(calls.length, 0);
+});
+
+for (const space of ['\u3000', '\u00a0']) {
+  test('locked edits prefer exact filenames ending in U+' + space.codePointAt(0)?.toString(16), async t => {
+    const { store, executor, calls, service } = await setup(t);
+    const { project, canvas } = await store.createProject({ name: 'Imported character' });
+    const ids = [project.id, canvas.id] as const;
+    const direct = await store.saveAssetBuffer(project.id, { buffer: png, filename: 'direct.png', kind: 'image' });
+    const actor = await store.saveAssetBuffer(project.id, { buffer: makeValidPng(50), filename: 'actor.png', kind: 'image' });
+    const refAssetPath = actor.relativePath + space;
+    const exact = path.join(project.rootDir, refAssetPath);
+    const original = await store.resolveAssetAbsolutePath(project.id, actor.relativePath);
+    const entities = [{ id: 'actor', name: 'Actor', kind: 'character' as const, description: '', visualPrompt: '', refAssetPath }];
+    await store.updateProject(project.id, { entities });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
+    const run = async (source: typeof direct, expected: Buffer[]) => {
+      const { node } = await store.addNode(...ids, { type: 'image', data: { model, providerId, prompt, mode: 'image-to-image', inputAssets: [source] } });
+      if (!expected.length) {
+        await assert.rejects(executor.runNode(...ids, node.id), /at most 1/);
+        assert.equal(calls.length, 0);
+        return;
+      }
+      await executor.runNode(...ids, node.id);
+      const form = await calls.shift()!.formData();
+      const files = [...form.values()].filter(value => typeof value !== 'string');
+      assert.deepEqual(await Promise.all(files.map(async file => Buffer.from(await file.arrayBuffer()))), expected);
+    };
+    await writeFile(exact, makeValidPng(90));
+    await rm(original);
+    await run(direct, [png, makeValidPng(90)]);
+    await writeFile(original, makeValidPng(50));
+    await run(actor, [makeValidPng(50), makeValidPng(90)]);
+    await service.upsertProvider({ id: providerId, customModels: [{ ...alias, id: model, capabilities: { maxInputImages: 1 } }] });
+    await run(actor, []);
+    const same = { ...actor, relativePath: refAssetPath };
+    const locked = await store.getCanvas(...ids);
+    assert.equal(compatibleImageCount({ id: 'same', type: 'image', data: {
+      label: 'Edit', nodeType: 'image', status: 'idle', mode: 'image-to-image', inputAssets: [same],
+    } }, locked, undefined, entities), 1);
+    await rm(exact);
+    await run(actor, [makeValidPng(50)]);
+  });
+}
+
 test('MCP edits send direct then locked images, workflow preflight also counts planned inputs', async t => {
   const { service, store, executor, calls } = await setup(t);
   const { project, canvas } = await store.createProject({ name: 'Edit', aspectRatio: '9:16' });
@@ -141,7 +230,7 @@ test('MCP edits send direct then locked images, workflow preflight also counts p
   const refs = await Promise.all([png, jpeg, makeValidPng(50)].map((buffer, i) =>
     store.saveAssetBuffer(project.id, { buffer, filename: i === 1 ? 'b.jpg' : 'a.png', kind: 'image' })));
   const { node } = await store.addNode(...ids, { type: 'image', data: { model, providerId, prompt, mode: 'image-to-image', inputAssets: [refs[0], refs[1]] } });
-  await store.updateProject(project.id, { entities: [{ id: 'actor', name: 'Actor', kind: 'character', description: '', visualPrompt: '', refAssetPath: refs[2].relativePath }] });
+  await store.updateProject(project.id, { entities: [{ id: 'actor', name: 'Actor', kind: 'character', description: '', visualPrompt: '', refAssetPath: `  ${refs[2].relativePath}  ` }] });
   await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['actor'] } });
   const tool = OPENTV_MCP_TOOL_MAP.get('opentv_run_node')!;
   await tool.handler({ projectId: project.id, nodeId: node.id }, { projectStore: store, executor, providers: service });
@@ -219,6 +308,7 @@ test('canvas and project preflight distinguish unknown, zero, planned and excess
     modelsLoaded: true, modelWarnings: [], isZh: false, forExecution: true, entities: [{ ...actor, ...ref }],
   }).ready;
   assert.equal(ready({ refNodeId: source.id }), true);
+  assert.equal(ready({ refAssetPath: '   ' }), true);
   assert.equal(ready({ refAssetPath: 'assets/actor.png' }), false);
   node.data.mode = 'text-to-image';
   node.data.inputAssets = [await store.saveAssetBuffer(project.id, { filename: 'photo.png', buffer: png, kind: 'image' })];
@@ -432,6 +522,7 @@ test('environment-only image channels retain their mask binding across discovery
   t.after(() => rm(root, { recursive: true, force: true }));
   const env = t.mock.property(process, 'env');
   env.env = { HOME: root, USERPROFILE: root, PATH: env.env.PATH, NODE_TEST_CONTEXT: env.env.NODE_TEST_CONTEXT,
+    TEMP: root, TMP: root, TMPDIR: root,
     OPENTV_HOME: root, OPENAI_API_KEY: 'fixture', OPENROUTER_API_KEY: 'fixture',
     OPENAI_COMPATIBLE_BASE_URL: baseUrl, OPENAI_COMPATIBLE_API_KEY: 'fixture' };
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() });

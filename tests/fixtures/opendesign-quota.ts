@@ -24,6 +24,7 @@ interface MockVideoAttempt {
 }
 
 interface QuotaFixtureOptions {
+  ffmpegPath?: string;
   mediaBatches?: boolean;
   videoQuota?: number;
   missingAssets?: boolean;
@@ -77,6 +78,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     requests: [] as { url: string; method: string; body: string; key?: string; workspace?: string; contentType?: string }[],
     imageFault: undefined as { status: number; body: unknown } | undefined,
     imageTasks: 0,
+    beforePoll: undefined as (() => Promise<void>) | undefined,
     imagePollUnauthorized: false,
     imageLookups: [] as string[],
     imageFailureCost: undefined as number | undefined,
@@ -237,6 +239,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
 
     if (req.method === 'GET' && /^\/api\/v1\/media\/images\/tasks\/[^/]+$/.test(url)) {
       state.imageLookups.push(url.split('/').at(-1)!);
+      if (state.beforePoll) await state.beforePoll();
       state.onImagePoll?.();
       if (state.imageTerminal) return json({ status: state.imageTerminal, actual_cost_usd: state.imageFailureCost });
       if (state.imagePollUnauthorized) return json({}, 401);
@@ -321,6 +324,7 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
     const pollMatch = /^\/api\/v1\/media\/videos\/tasks\/([^/]+)$/.exec(url);
     if (req.method === 'GET' && pollMatch) {
       const taskId = decodeURIComponent(pollMatch[1]);
+      if (state.beforePoll) await state.beforePoll();
       if (state.pollFailure) return json(state.pollFailure.body, state.pollFailure.status);
       const override = state.pollHandler?.(taskId);
       if (override) return json(override);
@@ -370,6 +374,9 @@ export async function createQuotaFixture(t: TestContext, opts: QuotaFixtureOptio
   runtime.setEnvironment({
     ...(enabled && { OPENTV_MEDIA_BATCHES: '1' }),
     HOME: home,
+    TEMP: home,
+    TMP: home,
+    ...(opts.ffmpegPath && { FFMPEG_PATH: opts.ffmpegPath }),
     PATH: '',
     AMR_HOME: amr,
     OPENTV_VELA_BIN: path.join(home, 'missing-vela'),

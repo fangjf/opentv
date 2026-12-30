@@ -47,6 +47,7 @@ async function setup(t: TestContext, uncertain = false) {
       { ...row, id: 'studio/video-to-video' }, { ...row, id: 'disabled-edit', available: false },
       { ...row, id: 'mixed-paused', available: false, capabilities: { supported_modes: ['video-to-video', 'text-to-video'] } },
       ...['toggle', 'always-on'].map(audio_control => ({ ...row, id: 'audio-' + audio_control, capabilities: { ...capabilities, audio_control } })),
+      { ...row, id: 'mixed', capabilities: { ...capabilities, supported_modes: ['video-to-video', 'image-to-video'] } },
       row, { ...row, id: 'studio/video-extend' }, { id: 'plain', type: 'video-to-video' }, { id: 'generate', type: 'video' },
       { id: 'no-styles', type: 'video', capabilities: { ...capabilities, edit_reference_images: false, reference_images: true } },
     ] });
@@ -122,6 +123,43 @@ test('workflow posts the actual source MP4 and ordered styles once, then uses th
     assert.deepEqual(Buffer.from(await (style as File).arrayBuffer()), styles[index]);
   }
 });
+
+for (const selected of [model, 'mixed']) {
+  for (const stopOnError of [true, false]) {
+    test(`saved implicit edit sends one MP4 and both styles (${selected}, stopOnError=${stopOnError})`, async t => {
+      const { service, root, calls, posts } = await setup(t);
+      const store = new ProjectStore(root);
+      const { project, canvas } = await store.createProject({ name: 'Saved edit' });
+      const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+      const images = await Promise.all(styles.map((buffer, i) => store.saveAssetBuffer(project.id, {
+        kind: 'image', buffer, filename: `style-${i}.png`,
+      })));
+      const { node } = await store.addNode(project.id, canvas.id, { type: 'video', data: {
+        model: selected, providerId, prompt: request.prompt, inputAssets: [source, ...images],
+      } });
+      delete node.data.mode;
+      await store.updateCanvas(project.id, canvas.id, { nodes: [node] });
+      // A scheduled image enables branch preflight when continuing after errors.
+      await store.addNode(project.id, canvas.id, { type: 'image', data: {
+        providerId, model: 'image-generator', prompt: 'Landscape',
+      } });
+      const gateway = createWorkflowProviderAdapter(service);
+      const image = t.mock.method(gateway, 'generateImage', async () => ({
+        model: 'image-generator', outputs: [{ buffer: styles[0], mimeType: 'image/png' }],
+      }));
+      const executor = new WorkflowExecutor(store, gateway);
+      const { job } = await executor.runWorkflow(project.id, canvas.id, { all: true, stopOnError });
+      assert.equal(job.status, 'completed', job.error);
+      assert.equal(image.mock.callCount(), 1);
+      assert.equal(calls[0], baseUrl + '/videos/edits');
+      assert.equal(posts.length, 1);
+      assert.equal(posts[0].get('model'), selected);
+      assert.deepEqual(Buffer.from(await (posts[0].get('video') as File).arrayBuffer()), video);
+      const refs = posts[0].getAll('reference_images') as File[];
+      assert.deepEqual(await Promise.all(refs.map(async file => Buffer.from(await file.arrayBuffer()))), styles);
+    });
+  }
+}
 
 test('plain edits use only model, prompt and video, and a replay never posts again', async t => {
   const { service, posts } = await setup(t);
@@ -900,5 +938,40 @@ for (const mixed of [false, true]) {
     }
     assert.deepEqual(errors, Array(4).fill(['NodeValidationError', 'Model "' + id + '" is currently unavailable']));
     assert.deepEqual(calls, []);
+  });
+}
+
+for (const mode of ['video-to-video', undefined]) for (const stopOnError of [true, false]) {
+  test(`an edit counts its planned style batch before generation (mode ${mode}, stopOnError ${stopOnError})`, async t => {
+    const { service, posts, root } = await setup(t);
+    const store = new ProjectStore(root);
+    const { project, canvas } = await store.createProject({ name: 'Planned styles' });
+    const ids = [project.id, canvas.id] as const;
+    const source = await store.saveAssetBuffer(project.id, { kind: 'video', buffer: video, filename: 'clip.mp4' });
+    await store.updateProject(project.id, { entities: [{ id: 'hero', name: 'Hero', kind: 'character', description: '', visualPrompt: 'blue scarf', refNodeId: 'hero' }] });
+    await store.addNode(...ids, { id: 'hero', type: 'image', data: { prompt: 'Hero', outputAssets: [
+      await store.saveAssetBuffer(project.id, { kind: 'image', buffer: styles[1], filename: 'hero.png' })] } });
+    await store.addNode(...ids, { id: 'styles', type: 'image', data: { providerId, model: 'image-generator', prompt: 'Snow', batchCount: 3 } });
+    await store.addNode(...ids, { id: 'edit', type: 'video', data: { providerId, model, mode, prompt: request.prompt, inputAssets: [source] } });
+    await store.connectNodes(...ids, { source: 'styles', target: 'edit' });
+    await store.updateCanvas(...ids, { consistencyLock: { locked: true, characterIds: ['hero'] } });
+    const gateway = createWorkflowProviderAdapter(service);
+    const image = t.mock.method(gateway, 'generateImage', async () => ({
+      providerId, model: 'image-generator', outputs: [{ buffer: styles[0], mimeType: 'image/png' }],
+    }));
+    const options = { nodeIds: ['styles', 'edit'], stopOnError };
+    const executor = new WorkflowExecutor(store, gateway);
+    const run = executor.runWorkflow(...ids, options);
+    if (stopOnError) await assert.rejects(run, { name: 'NodeValidationError', message: /style images/ });
+    else assert.match((await run).job.error ?? '', /style images/);
+    assert.equal(image.mock.callCount(), 0);
+    assert.equal(posts.length, 0);
+
+    // Two styles fit. The locked character adds its description without taking a slot.
+    await store.updateNode(...ids, 'styles', { data: { batchCount: 2 } });
+    assert.equal((await executor.runWorkflow(...ids, options)).job.status, 'completed');
+    assert.equal(image.mock.callCount(), 2);
+    assert.equal(posts[0].getAll('reference_images').length, 2);
+    assert.match(String(posts[0].get('prompt')), /blue scarf/);
   });
 }

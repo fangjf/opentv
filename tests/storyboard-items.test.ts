@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AssetItem, CanvasNode, StoryEntity } from '../shared/types.ts';
 import {
+  type ImageCategoryFilter,
   buildMediaBrowserItems,
   filterAndSortMediaItems,
   formatAudioClock,
@@ -156,6 +157,34 @@ describe('storyboardItems media browser helpers', () => {
     assert.equal(vidNodeItem?.width, 1280);
   });
 
+  it('matches padded entity references in image filters for both node outputs and loose assets', () => {
+    const hero = makeAsset('assets/images/rain coat.png', 'image');
+    const hall = makeAsset('assets/images/hall.png', 'image');
+    const prop = makeAsset('assets/images/clock.png', 'image');
+    const cover = makeAsset('assets/images/cover.png', 'image');
+    const entity = (kind: StoryEntity['kind'], refAssetPath: string): StoryEntity => ({
+      id: kind, kind, name: kind, description: '', visualPrompt: '', refAssetPath,
+    });
+    const entities = [
+      entity('character', '  ' + hero.relativePath + '  '),
+      entity('scene', '\t' + hall.relativePath + '\n'),
+      entity('prop', '\u3000' + prop.relativePath + '\u3000'),
+    ];
+    const items = buildMediaBrowserItems({
+      nodes: [makeNode('portrait', 'image', { outputAssets: [hero] })],
+      assets: [hero, hall, prop, cover],
+      entities,
+    });
+    const paths = (imageFilter: ImageCategoryFilter) =>
+      filterAndSortMediaItems(items, { query: '', sortBy: 'order', imageFilter, videoFilter: 'all' })
+        .images.map(item => item.asset?.relativePath);
+    assert.deepEqual(paths('character'), [hero.relativePath]);
+    assert.deepEqual(paths('scene'), [hall.relativePath]);
+    assert.deepEqual(paths('item'), [prop.relativePath]);
+    assert.deepEqual(paths('other'), [cover.relativePath]);
+    assert.equal(entities[0].refAssetPath, '  ' + hero.relativePath + '  ');
+  });
+
   it('filters by category and query, and sorts by order, newest, or name', () => {
     const items = buildMediaBrowserItems({
       nodes: [
@@ -250,5 +279,19 @@ describe('storyboardItems media browser helpers', () => {
     assert.equal(formatVideoDuration(4, true), '4秒');
     assert.equal(formatVideoDuration(4, false), '4s');
     assert.equal(formatVideoDuration(75, true), '1:15');
+  });
+
+  it('switches to minutes only when tenths round up to 60 seconds', () => {
+    assert.equal(formatVideoDuration(59.5, false), '59.5s');
+    assert.equal(formatVideoDuration(59.94, false), '59.9s');
+    assert.equal(formatVideoDuration(59.95, false), '1:00');
+    assert.equal(formatVideoDuration(59.96), '1:00');
+  });
+
+  it('carries rounded video seconds into the next minute', () => {
+    assert.equal(formatVideoDuration(119.4), '1:59');
+    assert.equal(formatVideoDuration(119.49), '1:59');
+    assert.equal(formatVideoDuration(119.6), '2:00');
+    assert.equal(formatVideoDuration(179.99, false), '3:00');
   });
 });

@@ -1,9 +1,10 @@
+import { knownFailure } from './errors.ts';
 import type { LocalVideoEngine } from './local-video.ts';
 
 type LocalFailure = 'engine_not_ready' | 'endpoint_unsupported' | 'invalid_request' | 'generation_failed' | 'connection_failed'
   | 'weights' | 'executable' | 'input' | 'output' | 'backend_route' | 'backend_response' | 'unsupported';
 const inputCodes = new Set(['media_input_missing', 'media_input_empty', 'media_input_corrupt', 'media_input_cross_project',
-  'video_ref_missing_image', 'video_i2v_missing_first_frame']);
+  'video_ref_missing_image', 'video_ref_single_image', 'video_ref_slot_limit', 'video_ref_unfilled_slots', 'video_i2v_missing_first_frame']);
 const engines = new Set<LocalVideoEngine>(['h3c', 'h3-ncnn', 'comfyui', 'freevideo', 'sglang', 'tela']);
 
 // Keep HTTP error mapping independent of the lazy video preflight module.
@@ -21,7 +22,8 @@ export function localFailure<T extends Error>(error: T, source: LocalFailure, st
 }
 
 export function localResponseError(status: number, message: string, source?: 'input' | 'output') {
-  return localFailure(new Error(message), source ?? (status === 404 || status === 405 ? 'backend_route' : 'backend_response'), status);
+  // local_failure_source describes local HTTP failures. They are not an upstream rejection.
+  return localFailure(knownFailure(new Error(message), 'other'), source ?? (status === 404 || status === 405 ? 'backend_route' : 'backend_response'), status);
 }
 
 export function localFileFailure(source: 'input' | 'output') {

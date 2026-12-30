@@ -1,13 +1,20 @@
 import type { CanvasNodeData, NodeTake } from '../../../shared/types.ts';
+import { activeVisualTake } from '../../../shared/video-take.ts';
 
-/** An upload can replace a node's output without clearing its previous takes. */
-export function activeVisualTake(data: CanvasNodeData): NodeTake | undefined {
-  const output = data.outputAssets?.[0];
-  const takes = data.takeHistory;
-  if (!output || !takes?.length || (output.kind !== 'image' && output.kind !== 'video')) return;
-  const take = takes[data.activeTakeIndex ?? takes.length - 1];
-  const file = take?.outputAssets?.[0];
-  return file?.id === output.id && file.relativePath === output.relativePath ? take : undefined;
+export { activeVisualTake };
+
+/** An empty list selects the general warning when the full set of failures is unknown. */
+export function unrestoredImageNumbers(take: NodeTake, history: NodeTake[] = []) {
+  const outputs = take.outputAssets ?? [];
+  const numbers = outputs.flatMap((asset, i) => asset.originalMissing ? [i + 1] : []);
+  if (!numbers.length) return [];
+
+  // A resumed batch can mix new results with older takes that only flagged the whole take.
+  const kept = new Set(outputs.map(asset => asset.id));
+  const incomplete = history.some(prior => prior.originalMissing &&
+    !prior.outputAssets?.some(asset => asset.originalMissing) &&
+    prior.outputAssets?.some(asset => kept.has(asset.id)));
+  return incomplete ? [] : numbers;
 }
 
 export function outputDuration(data: CanvasNodeData): number | undefined {

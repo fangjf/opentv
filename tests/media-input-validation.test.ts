@@ -4,14 +4,17 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, it, type TestContext } from 'node:test';
+import { PNG } from 'pngjs';
+import { hasCompleteStillImage, MEDIA_WINDOW_BYTES } from '../server/media/image-integrity.ts';
 import { createServer } from './fixtures/server.ts';
 import { callOpenTvMcpTool } from '../server/mcp/tools.ts';
-import { resolveMediaBinaries, videoEncoderArgs } from '../server/media/ffmpeg.ts';
+import { convertRemakePortrait, probeMedia, probeRemakeInput, remakeFormats, resolveMediaBinaries, stillImageDemuxer, videoEncoderArgs } from '../server/media/ffmpeg.ts';
 import { validateMediaFile, validateProviderMediaInput } from '../server/media/validate-media.ts';
 import {
   clearAtlasCloudCaches,
@@ -29,7 +32,7 @@ import {
   type MediaHealthMap,
 } from '../shared/node-validation.ts';
 import type { CanvasDocument, CanvasNode } from '../shared/types.ts';
-import { makeValidJpeg, makeValidPng, VALID_MP3_BUFFER, VALID_MP4_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
+import { makeValidJpeg, makeValidPng, pngChunk, VALID_MP3_BUFFER, VALID_MP4_BUFFER, VALID_WAV_BUFFER } from './fixtures/media.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -1296,5 +1299,174 @@ describe('OPEND-7239: media input preflight blocks empty and corrupt files befor
       return buf;
     })());
     await expectCheck('header-only RIFF WAVE as audio', wavHeaderOnlyPath, 'audio', 'corrupt');
+  });
+
+  it('converts a complete padded PNG portrait without changing its decoded pixels', async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'padded-portrait-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'cast.png');
+    const out = path.join(dir, 'portrait.png');
+    const source = makeValidPng(12, 71, 204, 639, 481);
+    const padded = Buffer.concat([source, Buffer.alloc(70_000)]);
+    await writeFile(file, padded);
+    await convertRemakePortrait(file, out);
+    assert.ok((await readFile(file)).equals(padded));
+    const decoded = PNG.sync.read(await readFile(out));
+    assert.deepEqual([decoded.width, decoded.height], [639, 481]);
+    assert.ok(decoded.data.equals(PNG.sync.read(source).data));
+  });
+
+  it('only accepts a complete IEND at a PNG chunk boundary, even across read windows', async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'png-chunks-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'portrait.png');
+    const source = makeValidPng();
+    const pixels = source.subarray(0, -12);
+    const end = source.subarray(-12);
+    const data = Buffer.alloc(MEDIA_WINDOW_BYTES - 6 - pixels.length - 12);
+    end.copy(data, 5); // A marker inside an ancillary chunk cannot end the image.
+    const prefix = Buffer.concat([pixels, pngChunk('paDd', data)]);
+    for (const count of [0, 8, 11, 12]) {
+      const bytes = Buffer.concat([prefix, end.subarray(0, count)]);
+      await writeFile(file, bytes);
+      assert.equal(await hasCompleteStillImage(file, 'png_pipe', bytes.length), count === 12);
+    }
+  });
+
+  it('uses the PNG stream for strict media checks and reports the original padded size', async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'padded-media-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'reference.png');
+    const source = makeValidPng(41, 72, 203, 639, 481);
+    const { ffmpeg, ffprobe } = await resolveMediaBinaries();
+    assert.ok(ffmpeg && ffprobe);
+    for (const padding of [0, 48, 70_000]) {
+      const bytes = Buffer.concat([source, Buffer.alloc(padding)]);
+      await writeFile(file, bytes);
+      for (const options of [{}, { selfContained: true }, { templateMedia: true }, { binaries: { ffmpeg } }]) {
+        const result = await validateMediaFile(file, 'image', options);
+        assert.equal(result.ok, true, padding + ' bytes of padding: ' + result.detail);
+        assert.equal(result.sizeBytes, bytes.length);
+      }
+      assert.ok((await readFile(file)).equals(bytes));
+    }
+
+    // A complete container with invalid compressed data must still reach the decoder.
+    const broken = Buffer.concat([source.subarray(0, 33), pngChunk('IDAT', Buffer.from([1, 2, 3])),
+      source.subarray(-12), Buffer.alloc(70_000)]);
+    await writeFile(file, broken);
+    assert.ok((await validateMediaFile(file, 'image', { binaries: {} })).ok);
+    assert.equal((await validateMediaFile(file, 'image', { binaries: { ffmpeg } })).reason, 'corrupt');
+    assert.equal((await validateMediaFile(file, 'image')).reason, 'corrupt');
+  });
+
+  it('checks PNG boundaries without binaries and rejects embedded markers and partial endings', async t => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'inspect-png-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'reference.png');
+    const source = makeValidPng(12, 34, 56, 128, 96);
+    const end = source.subarray(-12);
+    for (const bytes of [source.subarray(0, -1), source.subarray(0, -12),
+      Buffer.concat([source.subarray(0, -12), pngChunk('paDd', end)])]) {
+      await writeFile(file, bytes);
+      assert.equal((await validateMediaFile(file, 'image', { binaries: {} })).reason, 'corrupt');
+    }
+    await writeFile(file, Buffer.concat([source, Buffer.alloc(70_000)]));
+    assert.ok((await validateMediaFile(file, 'image', { binaries: {} })).ok);
+  });
+
+  it('probes mismatched-extension and extensionless still images via magic-byte -f demuxer and rejects non-whitelisted or truncated media', async (t) => {
+    const { ffmpeg, ffprobe } = await resolveMediaBinaries();
+    assert.ok(ffmpeg && ffprobe, 'ffmpeg and ffprobe must be available');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'opentv-still-probe-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+
+    // Build a real 640x480 JPEG + multi-KB APP1/EXIF segment that auto-probes as image2 without -f jpeg_pipe.
+    const fullJpgPath = path.join(dir, 'source-640x480.jpg');
+    await execFileAsync(ffmpeg, [
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:duration=1', '-frames:v', '1', '-q:v', '5', fullJpgPath,
+    ]);
+    const fullJpgBytes = await readFile(fullJpgPath);
+    const exifPayload = Buffer.alloc(12_000, 0x41);
+    const app1 = Buffer.alloc(4 + exifPayload.length);
+    app1[0] = 0xff;
+    app1[1] = 0xe1;
+    app1.writeUInt16BE(2 + exifPayload.length, 2);
+    exifPayload.copy(app1, 4);
+    const exifJpgBytes = Buffer.concat([fullJpgBytes.subarray(0, 2), app1, fullJpgBytes.subarray(2)]);
+
+    const webp1x1 = Buffer.from('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', 'base64');
+    const cases = [
+      { name: 'exif-jpeg-in-png.png', bytes: exifJpgBytes, demuxer: 'jpeg_pipe', needsOverride: true, width: 640, height: 480 },
+      { name: 'frame%02d.png', bytes: exifJpgBytes, demuxer: 'jpeg_pipe', needsOverride: true, width: 640, height: 480 },
+      { name: 'png-in-jpg.jpg', bytes: makeValidPng(12, 34, 56), demuxer: 'png_pipe', needsOverride: false },
+      { name: 'webp-in-png.png', bytes: webp1x1, demuxer: 'webp_pipe', needsOverride: false },
+      { name: 'extensionless-jpeg', bytes: fullJpgBytes, demuxer: 'jpeg_pipe', needsOverride: false, width: 640, height: 480 },
+    ] as const;
+    for (const item of cases) {
+      const file = path.join(dir, item.name);
+      await writeFile(file, item.bytes);
+      assert.equal(await stillImageDemuxer(file), item.demuxer);
+      if (item.needsOverride) {
+        // Prove the fixture fails raw ffprobe without -f jpeg_pipe so the override test cannot pass vacuously.
+        await assert.rejects(execFileAsync(ffprobe, [
+          '-v', 'error', '-print_format', 'json', '-show_format', '-show_streams',
+          '-protocol_whitelist', 'file', '-format_whitelist', remakeFormats.image, file,
+        ]));
+      }
+      const probed = await probeRemakeInput(file, 'image');
+      assert.equal(probed.hasVideo, true, item.name);
+      assert.equal(probed.durationSec, 0, item.name);
+      if ('width' in item) {
+        assert.equal(probed.width, item.width, item.name);
+        assert.equal(probed.height, item.height, item.name);
+      } else {
+        assert.ok(probed.width > 0 && probed.height > 0, item.name);
+      }
+      const portraitOut = path.join(dir, `${item.name.replace(/%/g, '_')}.portrait.png`);
+      await convertRemakePortrait(file, portraitOut);
+      assert.equal(existsSync(portraitOut), true, item.name);
+    }
+
+    // Truncated 640x480 JPEG (~10% bytes) must be rejected under .jpg, .png, and extensionless names.
+    const truncatedJpgBytes = fullJpgBytes.subarray(0, Math.floor(fullJpgBytes.length * 0.1));
+    for (const name of ['truncated-jpeg.jpg', 'truncated-jpeg.png', 'truncated-jpeg']) {
+      const file = path.join(dir, name);
+      const outPng = path.join(dir, `${name}.out.png`);
+      await writeFile(file, truncatedJpgBytes);
+      assert.equal(await stillImageDemuxer(file), 'jpeg_pipe');
+      await assert.rejects(probeMedia(file, undefined, remakeFormats.image), /Incomplete or truncated/i, name);
+      await assert.rejects(probeRemakeInput(file, 'image'), /Incomplete or truncated/i, name);
+      await assert.rejects(convertRemakePortrait(file, outPng), /Incomplete or truncated/i, name);
+      assert.equal(existsSync(outPng), false, `${name} must not produce a damaged portrait PNG`);
+    }
+
+    // Truncated PNG (missing IEND) must likewise be rejected under .png and .jpg names.
+    const fullPngPath = path.join(dir, 'source-640x480.png');
+    await execFileAsync(ffmpeg, [
+      '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:duration=1', '-frames:v', '1', fullPngPath,
+    ]);
+    const fullPngBytes = await readFile(fullPngPath);
+    const truncatedPngBytes = fullPngBytes.subarray(0, Math.floor(fullPngBytes.length * 0.9));
+    for (const name of ['truncated-png.png', 'truncated-png.jpg']) {
+      const file = path.join(dir, name);
+      const outPng = path.join(dir, `${name}.out.png`);
+      await writeFile(file, truncatedPngBytes);
+      await assert.rejects(probeRemakeInput(file, 'image'), /Incomplete or truncated/i, name);
+      await assert.rejects(convertRemakePortrait(file, outPng), /Incomplete or truncated/i, name);
+      assert.equal(existsSync(outPng), false, name);
+    }
+
+    const gifInPng = path.join(dir, 'gif-in-png.png');
+    await writeFile(gifInPng, Buffer.from('47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b', 'hex'));
+    assert.equal(await stillImageDemuxer(gifInPng), 'gif');
+    await assert.rejects(probeRemakeInput(gifInPng, 'image'));
+    const mp4InPng = path.join(dir, 'mp4-in-png.png');
+    await writeFile(mp4InPng, VALID_MP4_BUFFER);
+    assert.equal(await stillImageDemuxer(mp4InPng), undefined);
+    await assert.rejects(probeRemakeInput(mp4InPng, 'image'));
+    const tiny = path.join(dir, 'tiny.bin');
+    await writeFile(tiny, Buffer.from([0x42]));
+    assert.equal(await stillImageDemuxer(tiny), undefined);
   });
 });

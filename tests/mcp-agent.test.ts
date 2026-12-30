@@ -19,7 +19,7 @@ import {
 } from '../server/providers/store.ts';
 import { extractProjectEntities } from '../server/projects/entities.ts';
 import { WorkflowExecutor } from '../server/workflows/executor.ts';
-import { interactiveTools, requiredFields, type InputSchema } from './interactive-mcp.test.ts';
+import { interactiveTools, requiredFields, type InputSchema } from './interactive-mcp.test.ts'; import { validateCanvasTools } from './mcp-validate-canvas.test.ts';
 import { mockVela } from './fixtures/mock-vela.ts';
 import { makeValidPng } from './fixtures/media.ts';
 import { BRAND, CURRENT_MAC_HELPER, LEGACY_MAC_HELPERS, DISPLAY_NAMES } from '../shared/brand.ts';
@@ -94,8 +94,8 @@ const publishedTools = {
   opentv_create_project: ['name'],
   opentv_delete_node: ['nodeId', 'projectId'],
   opentv_disconnect_nodes: ['projectId'],
-  opentv_doctor: [],
-  opentv_export_project: ['projectId'],
+  opentv_doctor: [], opentv_export_project: ['projectId'],
+  opentv_extract_video_frame: ['projectId', 'target'],
   opentv_extract_entities: ['projectId'],
   opentv_get_canvas: ['projectId'],
   opentv_get_job: ['jobId'],
@@ -103,7 +103,7 @@ const publishedTools = {
   opentv_import_asset: ['position.x', 'position.y', 'projectId'],
   opentv_inspect_media: [],
   opentv_instantiate_template: ['templateId'],
-  ...interactiveTools,
+  ...interactiveTools, ...validateCanvasTools,
   opentv_list_assets: ['projectId'],
   opentv_list_canvases: ['projectId'],
   opentv_list_jobs: [],

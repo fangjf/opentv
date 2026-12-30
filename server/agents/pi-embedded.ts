@@ -23,8 +23,9 @@ import { TurnSummary } from './turn-summary.ts';
 import { resolvePiTransport, selectAgentModel } from './pi-models.ts';
 import { requiresConfirmation } from './turn-policy.ts';
 import type { ProviderAdapterCallbacks } from './adapters.ts';
-import { classifyAgentTool, normalizeOpenTvToolName } from '../../shared/agent-utils.ts';
+import { basenameOfApprovalPath, classifyAgentTool, normalizeOpenTvToolName } from '../../shared/agent-utils.ts';
 import { createOpenTvAgentTools } from './pi-tools.ts';
+import { isConflictBlockedTool } from './turn-guard.ts';
 
 interface PiTurn {
   authorizeText: (route: import('./text-target.ts').TextRoute) => Promise<void>;
@@ -45,7 +46,7 @@ interface PiTurn {
 
 const planTools = new Set([
   'opentv_update_plan', 'opentv_get_project_snapshot', 'opentv_read_canvas_file', 'opentv_list_project_files',
-  'opentv_doctor', 'opentv_list_canvases', 'opentv_get_canvas', 'opentv_get_node',
+  'opentv_doctor', 'opentv_list_canvases', 'opentv_get_canvas', 'opentv_validate_canvas', 'opentv_get_node',
   'opentv_list_models', 'opentv_list_assets', 'opentv_inspect_media', 'opentv_list_templates',
   'opentv_get_job', 'opentv_list_jobs', 'opentv_read_tool_result', 'opentv_local_h3_status',
   'opentv_interactive_list', 'opentv_interactive_get', 'opentv_interactive_validate',
@@ -68,7 +69,12 @@ function modeAllows(mode: OpenTvToolContext['mode'], name: string, input?: Recor
 }
 
 // A closed resource set. Never ask the default loader to scan the user's home or the project.
-function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolContext): ResourceLoader {
+function resources(
+  prompt: string,
+  tools: OpenTvAgentTool[],
+  ctx: OpenTvToolContext,
+  turn?: McpDeps['turn'],
+): ResourceLoader {
   const path = '<inline:opentv>';
   let declined = false;
   const deny = (reason = ctx.blockMessage?.()) => {
@@ -82,6 +88,9 @@ function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolCont
     const tool = tools.find((item) => item.name === toolName);
     if (!tool || !modeAllows(ctx.mode, toolName, input) || ctx.signal?.aborted) {
       return { block: true, reason: 'Unavailable tool' };
+    }
+    if (!tool.readOnly && isConflictBlockedTool(toolName) && turn?.revisionConflict) {
+      return deny('Canvas revision conflict: the canvas changed outside this turn, so writes are closed for this turn. Stop and ask the user to send a new message.');
     }
     if (toolName === 'opentv_run_workflow') {
       const issue = ctx.workflowIssue?.(input);
@@ -97,10 +106,16 @@ function resources(prompt: string, tools: OpenTvAgentTool[], ctx: OpenTvToolCont
     const approved = await ctx.confirm({
       toolName, title,
       ...(paid && { charge: { args: input, callId: toolCallId, explicit } }),
-      detail: toolName === 'opentv_run_workflow'
-        ? JSON.stringify({ all: input.all, nodeIds: input.nodeIds })
-        : (typeof input.nodeId === 'string' ? 'Node ' + input.nodeId.slice(0, 80) + ' · ' : '') +
-          (Array.isArray(input.nodeIds) ? input.nodeIds.length + ' nodes · ' : '') + tool.description,
+      detail: toolName === 'opentv_extract_video_frame'
+        ? JSON.stringify({
+            nodeId: input.nodeId,
+            filename: typeof input.videoRelativePath === 'string' ? basenameOfApprovalPath(input.videoRelativePath) : undefined,
+            target: input.target, timestampSec: input.timestampSec, createCanvasNode: input.createCanvasNode,
+          })
+        : toolName === 'opentv_run_workflow'
+          ? JSON.stringify({ all: input.all, nodeIds: input.nodeIds })
+          : (typeof input.nodeId === 'string' ? 'Node ' + input.nodeId.slice(0, 80) + ' · ' : '') +
+            (Array.isArray(input.nodeIds) ? input.nodeIds.length + ' nodes · ' : '') + tool.description,
     });
     if (!approved) return deny();
   };
@@ -241,7 +256,11 @@ async function executeTurn(turn: PiTurn): Promise<void> {
       id: info.id, name: info.name, reasoning: info.reasoning, input: info.input,
       contextWindow: info.contextWindow ?? 32768, maxTokens: info.maxTokens ?? 4096,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      compat: transport.compat,
+      compat: transport.compat && {
+        ...transport.compat,
+        maxTokensField: info.maxTokensField,
+        ...(info.supportsReasoningEffort !== undefined ? { supportsReasoningEffort: info.supportsReasoningEffort } : {}),
+      },
     }],
   });
   // The completions SDK requires a non-empty value even for anonymous servers.
@@ -251,10 +270,19 @@ async function executeTurn(turn: PiTurn): Promise<void> {
   if (!model) throw new AgentTurnError('model_unavailable', 'Model unavailable.');
   assistantMsg.modelId = source.providerId ? agentProviderModelId(source.providerId, model.id) : 'opendesign:' + model.id;
   let failure: AgentTurnError | undefined;
+  let outputLimit: number | undefined;
   // Pi formats provider errors as text. Capture structured billing fields before that conversion.
   const stream = runtime.streamSimple.bind(runtime);
   runtime.streamSimple = (model, messages, options) => stream(model, messages, {
     ...options,
+    async onPayload(payload, target) {
+      // Pi can reduce the model limit to fit the remaining context on each round.
+      const override = await options?.onPayload?.(payload, target);
+      const body = (override ?? payload) as Record<string, unknown>;
+      const limit = body.max_completion_tokens ?? body.max_tokens;
+      outputLimit = typeof limit === 'number' && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
+      return override;
+    },
     async fetch(input, init) {
       const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
       if (!key) headers.delete('authorization');
@@ -311,7 +339,7 @@ async function executeTurn(turn: PiTurn): Promise<void> {
         signal.throwIfAborted();
         return context.confirm(request);
       },
-    }),
+    }, deps.turn),
     settingsManager: SettingsManager.inMemory({
       retry: { enabled: false, provider: { maxRetries: 0 } }, compaction: { enabled: false },
     }),
@@ -353,11 +381,22 @@ async function executeTurn(turn: PiTurn): Promise<void> {
         payload: { projectId, sessionId, messageId, delta: emittedDelta },
       });
     } else if (event.type === 'message_end' && event.message.role === 'assistant') {
-      hasFinalText = !event.message.content.some(part => part.type === 'toolCall') &&
-        event.message.content.some(part => part.type === 'text' && part.text.trim());
+      const hasTools = event.message.content.some(part => part.type === 'toolCall');
+      hasFinalText = !hasTools && event.message.content.some(part => part.type === 'text' && part.text.trim());
       const { input, output, totalTokens } = event.message.usage;
       report(() => callbacks.onUsageUpdate({ inputTokens: input, outputTokens: output, totalTokens }));
-      if (event.message.stopReason === 'error') failure ??= new AgentTurnError('model_unavailable', 'Model request failed.');
+      const empty = !hasTools && !hasFinalText;
+      const { stopReason, rawStopReason } = event.message;
+      const length = stopReason === 'length' || rawStopReason === 'length' ||
+        rawStopReason === 'max_tokens' || rawStopReason === 'max_output_tokens';
+      // Keep Pi's finish check before tool dispatch. Only empty proxy replies can use the fallback.
+      const missingFinish = transport.compat && source.providerId && source.providerId !== 'atlascloud' &&
+        event.message.errorMessage === 'Stream ended without finish_reason';
+      if (stopReason === 'error' && !(empty && (length || missingFinish))) {
+        failure ??= new AgentTurnError('model_unavailable', 'Model request failed.');
+      }
+      progress.recordOutput(empty && (length || (outputLimit !== undefined && output === outputLimit)),
+        output, event.message.usage.reasoning);
     } else if (event.type === 'tool_execution_start' || event.type === 'tool_execution_update' ||
         event.type === 'tool_execution_end') {
       const calls = assistantMsg.toolCalls ??= [];

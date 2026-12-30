@@ -643,9 +643,9 @@ test('browser login selects Link for the agent and canvas and both billing error
   state.chatGate = releaseChat.promise;
   state.error = { code: 'insufficient_balance', details: { reset_at: resetAt, recharge_url: rechargeUrl } };
   await page.type('[data-testid="home-composer-input"]', 'Hello');
-  const submitted = page.waitForRequest(req => req.url().endsWith('/turn') && req.method() === 'POST');
+  const submitted = page.waitForResponse(res => res.url().endsWith('/turn') && res.request().method() === 'POST' && res.status() === 200);
   await page.keyboard.press('Enter');
-  assert.equal(JSON.parse((await submitted).postData()!).modelId, 'opendesign:two');
+  assert.equal(JSON.parse((await submitted).request().postData()!).modelId, 'opendesign:two');
   await page.waitForSelector('[data-testid="agent-panel"]');
   const [running] = await studio.agentRuntime.listAllTaskSummaries();
   await studio.agentRuntime.enqueueMessage(running.projectId, running.id, { content: 'Follow up' });

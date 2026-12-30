@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,6 +53,29 @@ async function fixture(t: TestContext, channel = generic) {
   const order = async () => (await current()).videoOrders![0];
   const recover = async () => executor().recoverVideoOrder(project.id, (await order()).id);
   return { calls, responses, service, run, order, current, recover, store, project, canvas, node, executor };
+}
+
+for (const endpoint of [agnes.baseUrl, 'https://apihub.agnes-ai.com/v1']) {
+  for (const baseUrl of [endpoint + '?', endpoint + '#']) {
+    test(`recovers a pre-upgrade Agnes order at ${baseUrl} without resubmitting`, async t => {
+      const { store, project, canvas, node, responses, recover, calls, service, order } = await fixture(t, { ...agnes, baseUrl });
+      // The original channel identity includes the empty delimiter.
+      const accountHash = createHash('sha256').update(JSON.stringify([providerId, agnes.protocol, baseUrl, apiKey])).digest('hex');
+      await store.addProjectCost(project.id, 0, {
+        id: 'order', taskId: 'job/1', canvasId: canvas.id, nodeId: node.id, status: 'pending',
+        compatible: { providerId, protocol: 'agnes-video' }, accountHash,
+        take: { id: 'take', createdAt: '', providerId, modelId: agnes.model, mode: 'text-to-video', prompt: 'Sea' },
+      });
+      responses.push(Response.json({ status: 'completed', url: clip }), new Response(mp4));
+      assert.equal((await recover()).status, 'saved');
+      assert.equal((await order()).accountHash, accountHash);
+      assert.equal((await service.listProviders()).find(p => p.id === providerId)?.baseUrl, baseUrl);
+      assert.deepEqual(calls, [
+        'GET ' + new URL(baseUrl).origin + '/agnesapi?video_id=job%2F1&model_name=' + agnes.model,
+        'GET ' + clip,
+      ]);
+    });
+  }
 }
 
 for (const channel of [generic, agnes, ark]) {

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './helpers/browser.ts';
 import {
@@ -38,6 +38,7 @@ function resolveChromeBinary(): string | null {
 describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
   const previousEnv = process.env;
   const tempDirs: string[] = [];
+  let home: string;
 
   async function makeTempDir(prefix: string): Promise<string> {
     const dir = await mkdtemp(path.join(os.tmpdir(), prefix));
@@ -48,7 +49,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
   before(async () => {
     // Native history without an owner belongs only to the local, signed-out user.
     // Never let a developer's Vela or shared OpenDesign login claim this fixture.
-    const home = await makeTempDir('opentv-7075-home-');
+    home = await makeTempDir('opentv-7075-home-');
     loadLocalEnvOnce(home);
     process.env = {
       ...previousEnv, HOME: home, USERPROFILE: home, LOCALAPPDATA: home,
@@ -56,6 +57,8 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
       OPENTV_TELEMETRY: '0', OPENTV_PI_AGENT: '0',
     };
   });
+
+  beforeEach(t => { if ('mock' in t) t.mock.method(os, 'homedir', () => home); });
 
   after(async () => {
     process.env = previousEnv;
@@ -67,7 +70,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
   async function readFixture() {
     const root = await makeTempDir('opentv-receipt-');
     const server = await createServer({
-      projectsDir: path.join(root, 'projects'), configPath: path.join(root, 'config.json'),
+      projectsDir: path.join(root, 'projects'), configPath: path.join(root, 'config.json'), jobLimits: { tempRoot: root },
       templatesPath: path.join(root, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
       webDistDir: WEB_DIST_DIR, tracking: { spmA: null },
     });
@@ -190,7 +193,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
   it('OPEND-7536: read results survive a restart without reordering sessions or hiding a newer turn', async t => {
     const root = await makeTempDir('opentv-read-');
     const start = () => createServer({
-      projectsDir: path.join(root, 'projects'), configPath: path.join(root, 'config.json'),
+      projectsDir: path.join(root, 'projects'), configPath: path.join(root, 'config.json'), jobLimits: { tempRoot: root },
       templatesPath: path.join(root, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
     });
     let server = await start();
@@ -304,7 +307,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
     const projectsDir = path.join(rootDir, 'projects');
     const configPath = path.join(rootDir, 'config.json');
     const templatesPath = path.join(rootDir, 'templates.json');
-    const handle = await createServer({ projectsDir, configPath, templatesPath });
+    const handle = await createServer({ projectsDir, configPath, templatesPath, jobLimits: { tempRoot: rootDir } });
     const { url: baseUrl } = await handle.listen(0);
 
     try {
@@ -567,6 +570,7 @@ describe('OPEND-7075: Canvas-Scoped Agent Sessions & Isolation', () => {
       projectsDir,
       configPath,
       templatesPath,
+      jobLimits: { tempRoot: rootDir },
       webDistDir: WEB_DIST_DIR,
       skills: { sourceMode: 'repository', includeCustom: false },
     });

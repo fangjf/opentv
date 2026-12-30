@@ -1,19 +1,21 @@
+import { checkMcpSaveFailure, checkNativeRecovery } from './helpers/mcp-save-failure.ts';
 import { turnLanguage } from '../server/agents/turn-language.ts';
 import { creationCases, mockSystemLanguage } from './helpers/creation-locales.ts';
 import { answerAppConfirmation } from './helpers/app-confirmation.ts';
 import { launchBrowser } from './helpers/browser.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import fs, { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { buildLocalCliInvocation, SessionProviderMismatchError } from '../server/agents/runtime.ts';
 import { createOpenTvAgentTools } from '../server/agents/pi-tools.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../server/projects/templates.ts';
-import { TurnGuard } from '../server/agents/turn-guard.ts';
+import { computeStructuralCanvasRevision, TurnGuard } from '../server/agents/turn-guard.ts';
 import { workflowPreflight } from '../server/agents/turn-policy.ts';
 import { createServer } from './fixtures/server.ts';
+import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { eventBus } from '../server/events.ts';
 import { callOpenTvMcpTool } from '../server/mcp/tools.ts';
 import { OpenDesignMediaError } from '../server/providers/opendesign.ts';
@@ -25,7 +27,7 @@ async function fixture(t: TestContext) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'opentv-guard-'));
   loadLocalEnvOnce(home);
   const env = process.env;
-  process.env = { HOME: home, USERPROFILE: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0', OPENTV_PI_AGENT: '0', PATH: home };
+  process.env = { HOME: home, USERPROFILE: home, TEMP: home, TMP: home, TMPDIR: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0', OPENTV_PI_AGENT: '0', PATH: home };
   const server = await createServer({
     projectsDir: home, configPath: path.join(home, 'config.json'), enableWatcher: false, writeRuntimeState: false,
     templatesPath: path.join(home, 'templates.json'),
@@ -419,8 +421,9 @@ test('OPEND-7137 Studio shows a creation receipt and previews only text, preserv
     assert.match(await page.$eval('[data-testid="agent-canvas-scope"]', item => item.textContent), /仅修改画布/);
     await page.click('button[data-composer-mode="auto"]');
     assert.match(await answerAppConfirmation(page, 'cancel'), /生成媒体/);
-    assert.match(await page.$eval('[data-testid="agent-canvas-scope"]', item => item.textContent), /仅修改画布/);
-    await page.click('.otv-composer-settings-btn');
+    // The confirmation dismisses the settings popover. Read the persistent composer instead.
+    await page.waitForSelector('[data-testid="agent-canvas-scope"]', { hidden: true });
+    assert.equal(await page.$eval('.otv-agent-composer-box', item => item.getAttribute('data-composer-mode')), 'canvas-only');
     await page.click('[data-testid="preview-task"]');
     assert.equal(await draft(), '');
     assert.equal(await page.$eval('.otv-agent-task-preview', item => item.textContent), '调整镜头');
@@ -514,7 +517,7 @@ test('a missing or unreadable target canvas rejects the draft before it reaches 
 });
 
 test('hosted and standalone Studio requests keep MCP bound to the listening server', { timeout: 10_000 }, async t => {
-  const { server, providers, projectId, session, canvasId } = await fixture(t);
+  const { server, providers, projectId, canvasId } = await fixture(t);
   const { url } = await server.listen(0, '127.0.0.1');
   const root = '/projects/' + projectId + '/agent/sessions/';
   const post = (path: string, content: string) => server.app.request(path, {
@@ -525,6 +528,8 @@ test('hosted and standalone Studio requests keep MCP bound to the listening serv
   const runtime = server.agentRuntime as unknown as { runLocalCliTurn: typeof server.agentRuntime['runLocalCliTurn'] };
   const cli = t.mock.method(runtime, 'runLocalCliTurn', async () => {});
   for (const prefix of ['/api', '/api/opentv']) {
+    // Reusing a session would let the next /messages call drain the previous prefix's queued message.
+    const session = await server.agentRuntime.createSession(projectId, { agentId: 'opentv-native', modelId: 'test' });
     const base = prefix + root;
     assert.equal((await post(base + session.id + '/messages?wait=1', 'hello')).status, 200);
     const next = await server.agentRuntime.createSession(projectId, { agentId: 'codex', canvasId });
@@ -879,6 +884,30 @@ test('an active native agent turn blocks update readiness independently of workf
   assert.deepEqual(await readiness(), { idle: true });
 });
 
+test('a saved numeric request ID does not block the queue or match a string stop', { timeout: 15_000 }, async t => {
+  const { server, providers, store, projectId, session, canvasId } = await fixture(t);
+  const runtime = server.agentRuntime;
+  t.mock.method(providers, 'generateText', async () => ({ content: 'ok', toolCalls: [] }));
+  const queued = (id: string, requestId: number | string) => ({
+    id, requestId, content: id, canvasId, createdAt: 1, updatedAt: 1,
+  });
+  const file = path.join(store.projectsRoot, projectId, RUNTIME_SESSIONS, session.id + '.json');
+  await writeFile(file, JSON.stringify({
+    ...session, queuedMessages: [queued('first', 123), queued('cancel', '123'), queued('second', 'next')],
+  }));
+  const stopped = await runtime.stopSession(projectId, session.id, '123');
+  assert.deepEqual(stopped?.queuedMessages?.map(q => q.id), ['first', 'second']);
+
+  const drained = Promise.withResolvers<void>();
+  t.after(runtime.subscribeSession(projectId, session.id, s => {
+    if (s.state === 'idle' && !s.queuedMessages?.length) drained.resolve();
+  }));
+  await runtime.sendQueuedMessageNow(projectId, session.id, 'first');
+  await drained.promise;
+  const after = await runtime.getSession(projectId, session.id);
+  assert.deepEqual(after?.messages.filter(m => m.role === 'user').map(m => m.content), ['first', 'second']);
+});
+
 test('an enqueue accepted during turn completion is drained after its session edit finishes', async t => {
   const { server, providers, store, projectId, session } = await fixture(t);
   const runtime = server.agentRuntime;
@@ -1046,6 +1075,60 @@ test('native carries forward only its own write revision and refuses a concurren
   assert.match(records[3].error, /revision conflict/);
   assert.deepEqual((await store.getCanvas(projectId, canvasId)).nodes.map(n => n.data.prompt), ['one', 'outside']);
 });
+
+for (const scenario of ['unchanged', 'moved', 'interrupted'] as const) {
+  test(`native get_canvas recovers after metadata failure (${scenario})`, async t => {
+    const { bind, server, session, store, canvas } = await fixture(t);
+    const guard = bind('auto');
+    await checkNativeRecovery(t, scenario, store, canvas, (name, args) =>
+      server.agentRuntime.executeNativeTool(session, name, args, guard));
+  });
+}
+
+for (const failedWrite of ['canvas', 'project'] as const) {
+  test(`MCP respects the canvas replacement boundary when the ${failedWrite} write fails`, async t => {
+    const { bind, mcp, store, canvas } = await fixture(t);
+    const guard = bind('auto');
+    const update = (prompt: string) => mcp(guard, 'update_node', { nodeId: 'two', prompt });
+    await checkMcpSaveFailure(t, failedWrite, store, canvas, guard, update);
+  });
+
+  test(`stage cleanup tracks only committed changes when the ${failedWrite} write fails`, async t => {
+    const { bind, mcp, store, projectId, canvasId } = await fixture(t);
+    const { canvas } = await store.addNode(projectId, canvasId, { id: 'stage', type: 'stage3d', data: { prompt: 'legacy' } });
+    const guard = new TurnGuard({
+      ...bind('auto').binding, revision: canvas.revision!,
+      structuralRevision: computeStructuralCanvasRevision(canvas),
+      nonTransientRevision: computeStructuralCanvasRevision(canvas, { ignoreLayout: false }),
+    }, 'stage');
+    const project = await store.getProject(projectId);
+    const target = path.join(project.rootDir, failedWrite === 'canvas' ? project.canvases[0]!.file : 'project.json');
+    const failure = Object.assign(new Error('write failed'), { code: 'ENOSPC' });
+    const rename = fs.rename;
+    const mock = t.mock.method(fs, 'rename', async (from: string, to: string) => {
+      if (to === target) throw failure;
+      await rename(from, to);
+    });
+    await assert.rejects(guard.consumeStagePrompt(store, canvas, 'stage', 'legacy'), error => error === failure);
+    mock.mock.restore();
+    assert.equal(guard.hasPendingWrite(), false);
+    const saved = await store.getCanvas(projectId, canvasId);
+    const committed = failedWrite === 'project';
+    assert.equal(saved.nodes.find(n => n.id === 'stage')?.data.prompt, committed ? '' : 'legacy');
+    const baseline = guard.binding.revision;
+
+    // Only the committed cleanup makes restoring the original prompt a structural edit.
+    const position = { x: 400, y: 300 };
+    await store.updateNode(projectId, canvasId, 'stage', { position, data: { prompt: 'legacy' } });
+    const result = await mcp(guard, 'update_node', { nodeId: 'stage', prompt: 'agent' });
+    const stage = (await store.getCanvas(projectId, canvasId)).nodes.find(n => n.id === 'stage');
+    assert.equal(stage?.data.prompt, committed ? 'legacy' : 'agent');
+    assert.deepEqual(stage?.position, position);
+    assert.equal(Boolean(result.isError), committed);
+    assert.equal(guard.revisionConflict, committed);
+    assert.equal(baseline, saved.revision);
+  });
+}
 
 test('a queued stage brief waits for an in-flight tool and preserves its canvas write', async t => {
   const { bind, store, projectId, canvasId } = await fixture(t);

@@ -1,3 +1,8 @@
+import { extractFrameCopy } from './extract-frame.ts';
+import { creationFailure } from './creation-failure.ts';
+// The eager error formatter uses local-video-errors. Keep this lazy dictionary independent.
+import videoWarning from '../../../shared/local-video-warning.json' with { type: 'json' };
+import { projectListCopy } from './project-list.ts';
 import { scriptShots } from './script-shots.ts';
 import { mediaRetryCopy } from './media-retry.ts';
 import { scultaSetup } from './sculta-setup.ts';
@@ -17,8 +22,8 @@ import {
 import type { Locale } from './locale.ts';
 export type { Locale } from './locale.ts';
 
-const en = { mediaRetry: mediaRetryCopy['en-US'], fileSeparator: ', ', skillCatalog: { overwrite: 'Overwrite and update', warning: 'OpenTV will back up the current folder first. Updating replaces all files in the active folder and discards your local edits.', keep: 'Keep local version', backup: 'Backup saved to', local: 'Chat uses your installed copy, including local edits. The files below preview the catalog version.', community: 'Community', install: 'Install', offline: 'Included with OpenTV. You can review and install this skill offline.', preserved: 'An update is available. Your local changes have been preserved.', available: 'Update available' }, ...enBase, fileTranscription: transcriptionEn, canvasDraft: enCanvasDraft, seedanceBanner: enSeedanceBanner };
-const zh = { mediaRetry: mediaRetryCopy['zh-CN'], fileSeparator: '、', skillCatalog: { overwrite: '覆盖并更新', warning: 'OpenTV 会先备份当前目录，再替换其中的全部文件。更新后，使用中的版本将丢失本地修改。', keep: '保留本机版本', backup: '备份已保存至', local: '对话使用本机安装的版本，包含你的修改。下方预览的是目录中的版本。', community: '社区投稿', install: '安装', offline: '内容随 OpenTV 提供，离线也可查看和安装。', preserved: '有新版本，已保留你的本地修改。', available: '有新版本' }, ...zhBase, fileTranscription: transcriptionZh, canvasDraft: zhCanvasDraft, seedanceBanner: zhSeedanceBanner };
+const en = { extractFrame: extractFrameCopy['en-US'], creationFailure: creationFailure['en-US'], missingVideoNodes: 'Connected · Missing video nodes', videoNodeHelp: videoWarning['en-US'], projectList: projectListCopy['en-US'], mediaRetry: mediaRetryCopy['en-US'], fileSeparator: ', ', skillCatalog: { overwrite: 'Overwrite and update', warning: 'OpenTV will back up the current folder first. Updating replaces all files in the active folder and discards your local edits.', keep: 'Keep local version', backup: 'Backup saved to', local: 'Chat uses your installed copy, including local edits. The files below preview the catalog version.', community: 'Community', install: 'Install', offline: 'Included with OpenTV. You can review and install this skill offline.', preserved: 'An update is available. Your local changes have been preserved.', available: 'Update available' }, ...enBase, fileTranscription: transcriptionEn, canvasDraft: enCanvasDraft, seedanceBanner: enSeedanceBanner };
+const zh = { extractFrame: extractFrameCopy['zh-CN'], creationFailure: creationFailure['zh-CN'], missingVideoNodes: '已连接 · 缺少视频节点', videoNodeHelp: videoWarning['zh-CN'], projectList: projectListCopy['zh-CN'], mediaRetry: mediaRetryCopy['zh-CN'], fileSeparator: '、', skillCatalog: { overwrite: '覆盖并更新', warning: 'OpenTV 会先备份当前目录，再替换其中的全部文件。更新后，使用中的版本将丢失本地修改。', keep: '保留本机版本', backup: '备份已保存至', local: '对话使用本机安装的版本，包含你的修改。下方预览的是目录中的版本。', community: '社区投稿', install: '安装', offline: '内容随 OpenTV 提供，离线也可查看和安装。', preserved: '有新版本，已保留你的本地修改。', available: '有新版本' }, ...zhBase, fileTranscription: transcriptionZh, canvasDraft: zhCanvasDraft, seedanceBanner: zhSeedanceBanner };
 export type TranslationDict = typeof zh;
 
 const jaNavigation = {
@@ -39,7 +44,7 @@ const koNavigation = {
 } satisfies Partial<Record<keyof typeof en.app, string>>;
 
 export const navigationOverrides = { 'ja-JP': jaNavigation, 'ko-KR': koNavigation };
-const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
+const ja = { ...en, extractFrame: extractFrameCopy['ja-JP'], creationFailure: creationFailure['ja-JP'], missingVideoNodes: '接続済み · 動画ノード不足', videoNodeHelp: videoWarning['ja-JP'], projectList: projectListCopy['ja-JP'], mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
   directorFunding: {
     switching: '切り替え中…',
     title: '残高不足',
@@ -71,6 +76,10 @@ const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
     'runway-video-upscale': '解像度を指定して動画を高画質化', 'openrouter-video-upscale': '倍率を指定して動画を高画質化',
       'sync-lipsync': 'Sync で Lip-Sync' },
   },
+  referenceUploadResult: (count: number, failed: string[]) => {
+    const added = count ? `参照素材を${count}件追加しました。` : '';
+    return failed.length ? `${added}アップロード失敗：${failed.join('、')}` : added;
+  },
   videoReferences: {
     title: '動画と音声のリンク', done: '完了', saved: 'リンクはプロジェクトに保存されます。認証情報を含めないでください。',
     video: '参照動画', audio: '参照音声', add: 'リンクを追加', remove: '削除', earlier: '上へ移動',
@@ -81,6 +90,21 @@ const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
     summary: (images: number, videos: number, audio: number) => `参照画像 ${images} 枚 · 動画 ${videos} 件 · 音声 ${audio} 件`,
   },
   upscale: { resume: '既存の Runway タスクを照会して結果を取得します。画像は再送信しません。', replace: '元画像を再送信して新しいタスクを開始します。Runway で再度料金が発生する場合があります。', retry: '前回の送信結果は不明です。Runway で確認し、二重課金の可能性を承知の上で再送信します。', reused: 'すべての結果を再利用', limits: 'Runway はエンコード後 5 MiB 以下、各辺 300～8000 px の画像 1 枚に対応します。出力は 2530 万画素以下にしてください。', confirm: '送信前に画像と送信先を確認してください。Runway の料金が発生する場合があります。', image: '元画像 1 枚', output: '出力予定', setup: '設定で Runway の専用 API キーを入力して有効にしてください。' },
+  imageExpand: {
+    action: 'AI 拡張',
+    hint: '端や角をドラッグするか、比率を選択してください。元の画像はそのまま残り、周囲だけを AI が描きます。',
+    stage: '拡張範囲', edge: (names: string) => `${names}をドラッグ`,
+    edges: { left: '左', right: '右', top: '上', bottom: '下' },
+    ratio: 'アスペクト比', free: '自由', reset: 'リセット', model: 'モデル', resolution: '解像度', count: '枚数',
+    prompt: '追加したい内容（任意）', promptHint: '例：左側に砂浜、上に広い夕焼け空',
+    noModel: '画像編集に対応するモデルがありません。設定で追加してください。',
+    run: '拡張する', suffix: '拡張', failed: '画像を準備できませんでした。もう一度お試しください。',
+    unrestored: '元の画像を戻せなかったため、モデルが返した画像をそのまま表示しています。',
+    unrestoredBatch: (items: number[]) => items.length
+      ? `${items.join('、')} 枚目の画像で元の画像を復元できませんでした。`
+      : 'このグループの一部の画像で元の画像を復元できませんでした。',
+    instruction: en.imageExpand.instruction,
+  },
   imageMask: {
     first: '先頭画像', confirm: '選択したチャンネルに次の素材を送信して部分編集しますか？',
     upload: 'PNG マスク',
@@ -95,7 +119,7 @@ const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
   scultaSetup: scultaSetup['ja-JP'],
   invalidScultaOutput: (format: string) => `生成された ${format} ファイルの形式が無効なため保存されませんでした。モデリングツールのバージョンを確認して再試行してください。`,
   emptyScultaOutput: (format: string) => `生成された ${format} ファイルが空のため保存されませんでした。モデルを確認して再試行してください。`,
-  plugins: { ...en.plugins, repair: '修復', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
+  plugins: { ...en.plugins, repair: '修復', verifyFailed: '設定は完了しましたが、接続の検証に失敗しました', staleSession: 'HTTP セッションの認証情報またはアドレスが無効です。「修復」を選んでこのアプリに再接続してください。' },
   scriptShots: scriptShots['ja-JP'],
   desktopControls: { projects: '開いているプロジェクト', model: 'モデル名', script: 'モデリングスクリプト' },
   openskydive: openskydiveJa,
@@ -113,7 +137,7 @@ const ja = { ...en, mediaRetry: mediaRetryCopy['ja-JP'], fileSeparator: '、',
   nativeAudioSilent: 'このモデルでは無音の動画のみ生成されます',
   ...jaNavigation,
 } };
-const ko = { ...en, mediaRetry: mediaRetryCopy['ko-KR'],
+const ko = { ...en, extractFrame: extractFrameCopy['ko-KR'], creationFailure: creationFailure['ko-KR'], missingVideoNodes: '연결됨 · 동영상 노드 없음', videoNodeHelp: videoWarning['ko-KR'], projectList: projectListCopy['ko-KR'], mediaRetry: mediaRetryCopy['ko-KR'],
   directorFunding: {
     switching: '전환 중…',
     title: '잔액 부족',
@@ -145,6 +169,10 @@ const ko = { ...en, mediaRetry: mediaRetryCopy['ko-KR'],
     'runway-video-upscale': '목표 해상도로 동영상 업스케일링', 'openrouter-video-upscale': '배율을 지정해 동영상 업스케일링',
       'sync-lipsync': 'Sync로 Lip-Sync' },
   },
+  referenceUploadResult: (count: number, failed: string[]) => {
+    const added = count ? `참조 자료 ${count}개를 추가했습니다.` : '';
+    return failed.length ? `${added} 업로드 실패: ${failed.join(', ')}`.trim() : added;
+  },
   videoReferences: {
     title: '동영상 및 오디오 링크', done: '완료', saved: '링크는 프로젝트에 저장됩니다. 인증 정보를 포함하지 마세요.',
     video: '참조 동영상', audio: '참조 오디오', add: '링크 추가', remove: '삭제', earlier: '위로 이동',
@@ -155,6 +183,21 @@ const ko = { ...en, mediaRetry: mediaRetryCopy['ko-KR'],
     summary: (images: number, videos: number, audio: number) => `참조 이미지 ${images}장 · 동영상 ${videos}개 · 오디오 ${audio}개`,
   },
   upscale: { resume: '기존 Runway 작업을 조회하고 결과를 가져옵니다. 이미지를 다시 보내지 않습니다.', replace: '원본을 다시 보내 새 작업을 시작합니다. Runway에서 다시 요금이 청구될 수 있습니다.', retry: '이전 제출 결과가 불분명합니다. Runway에서 확인했으며 중복 과금 가능성을 이해하고 다시 제출합니다.', reused: '모든 결과 재사용', limits: 'Runway 원본은 인코딩 후 5 MiB 이하, 각 변 300~8000 px인 이미지 한 장이어야 합니다. 출력은 2530만 픽셀 이하여야 합니다.', confirm: '전송 전에 원본과 전송 대상을 확인하세요. Runway에서 요금이 부과될 수 있습니다.', image: '원본 이미지 1장', output: '예상 출력', setup: '설정에서 별도 API 키로 Runway를 활성화하세요.' },
+  imageExpand: {
+    action: 'AI 확장',
+    hint: '가장자리나 모서리를 끌거나 비율을 선택하세요. 원본 이미지는 그대로 두고 주변만 AI가 그립니다.',
+    stage: '확장 영역', edge: (names: string) => `${names} 끌기`,
+    edges: { left: '왼쪽', right: '오른쪽', top: '위쪽', bottom: '아래쪽' },
+    ratio: '화면 비율', free: '자유', reset: '초기화', model: '모델', resolution: '해상도', count: '장수',
+    prompt: '추가할 내용(선택)', promptHint: '예: 왼쪽에 해변, 위쪽에 넓은 노을 하늘',
+    noModel: '이미지 편집을 지원하는 모델이 없습니다. 설정에서 추가하세요.',
+    run: '확장하기', suffix: '확장', failed: '이미지를 준비하지 못했습니다. 다시 시도하세요.',
+    unrestored: '원본 픽셀을 되돌리지 못해 모델이 반환한 이미지를 그대로 표시합니다.',
+    unrestoredBatch: (items: number[]) => items.length
+      ? `${items.join(', ')}번 이미지에서 원본 픽셀을 복원하지 못했습니다.`
+      : '이 묶음에서 하나 이상의 이미지에 원본 픽셀을 복원하지 못했습니다.',
+    instruction: en.imageExpand.instruction,
+  },
   imageMask: {
     first: '첫 이미지', confirm: '다음 입력을 선택한 채널에 보내 마스크 편집을 진행할까요?',
     upload: 'PNG 마스크',
@@ -169,7 +212,7 @@ const ko = { ...en, mediaRetry: mediaRetryCopy['ko-KR'],
   scultaSetup: scultaSetup['ko-KR'],
   invalidScultaOutput: (format: string) => `생성된 ${format} 파일 형식이 잘못되어 저장되지 않았습니다. 모델링 도구 버전을 확인하고 다시 시도하세요.`,
   emptyScultaOutput: (format: string) => `생성된 ${format} 파일이 비어 있어 저장되지 않았습니다. 모델을 확인하고 다시 시도하세요.`,
-  plugins: { ...en.plugins, repair: '복구', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
+  plugins: { ...en.plugins, repair: '복구', verifyFailed: '설정은 완료되었지만 연결 확인에 실패했습니다', staleSession: 'HTTP 세션 인증 정보 또는 주소가 유효하지 않습니다. ‘복구’를 선택해 이 앱에 다시 연결하세요.' },
   scriptShots: scriptShots['ko-KR'],
   desktopControls: { projects: '열린 프로젝트', model: '모델 이름', script: '모델링 스크립트' },
   openskydive: openskydiveKo,

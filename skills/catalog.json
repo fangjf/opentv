@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "namespace": "opentv-skills",
-  "catalogVersion": "b8cc563703079144",
-  "generatedAt": "2026-12-23T10:30:45.792Z",
+  "catalogVersion": "eeee6d450fa4ac85",
+  "generatedAt": "2026-12-28T19:18:34.557Z",
   "hostedBaseUrl": "https://releases.open-design.ai/open-tv/skills",
   "categories": [
     {
@@ -1284,6 +1284,81 @@
       "coverImage": "assets/cover.webp"
     },
     {
+      "id": "turkish-drama-adaptation",
+      "resourceSlug": "turkish-drama-adaptation",
+      "slashCommand": "/turkish-adaptation",
+      "version": "1.0.0",
+      "category": "short-drama",
+      "mediaType": "text",
+      "executionBoundary": "plan-only",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (纯文本改编分镜)",
+      "titleZh": "土耳其语短剧改编",
+      "titleEn": "Turkish Short-Drama Adaptation",
+      "summaryZh": "把短剧剧本改编为自然的土耳其语口语对白，确定 sen/siz 与称呼，并让台词和字幕符合镜头时长。",
+      "summaryEn": "Adapt short-drama scripts into spoken Turkish with a clear sen/siz choice, the right form of address, and lines and subtitles that fit the shot.",
+      "applicableScenariosZh": [
+        "把英文或中文短剧剧本改编为土耳其语对白",
+        "用 sen 与 siz 的切换表现人物关系的变化"
+      ],
+      "applicableScenariosEn": [
+        "Adapt an English or Chinese short-drama script into Turkish dialogue",
+        "Show a change in a relationship through a switch between sen and siz"
+      ],
+      "requiredInputsZh": [
+        "一段剧本或场景大纲，注明人物关系和必须保留的结局"
+      ],
+      "requiredInputsEn": [
+        "A script or scene premise with the character relationships and the ending to keep"
+      ],
+      "expectedDeliverablesZh": [
+        "称谓关系表、附释义和音节数的逐句土耳其语改编、带时间码的分镜字幕表，以及一句备选的称谓切换台词"
+      ],
+      "expectedDeliverablesEn": [
+        "Register map, line-by-line Turkish adaptation with glosses and syllable counts, timed shot and subtitle table, and one alternate switch line"
+      ],
+      "starterPromptZh": "请把下面这场 15 秒短剧改编为自然的土耳其语竖屏分镜，标明每个人物用 sen 还是 siz，并核对音节数和字幕长度。",
+      "starterPromptEn": "Adapt this 15-second vertical drama into spoken Turkish. Mark who says sen and who says siz, and check syllable counts and subtitle length.",
+      "mcpTools": [],
+      "recommendedModels": [
+        "deepseek-ai/deepseek-v4.1-flash",
+        "xiaomi/mimo-v2.6-pro"
+      ],
+      "aspectRatios": [
+        "9:16"
+      ],
+      "tags": [
+        "土耳其语短剧",
+        "称谓",
+        "口型同步",
+        "Turkish",
+        "Localization"
+      ],
+      "author": {
+        "name": "binqo0",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 5415,
+          "sha256": "2783646b9134e814742a89325ab632a1182ba6a822fe4b3eeb9f346f6f9285fb",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/2783646b9134e814742a89325ab632a1182ba6a822fe4b3eeb9f346f6f9285fb"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 32082,
+          "sha256": "7da2432476849a53606fe4f2c5747b18e1b30c6392dedcb22a822a030c793fdc",
+          "mediaType": "image/webp",
+          "objectKey": "objects/7da2432476849a53606fe4f2c5747b18e1b30c6392dedcb22a822a030c793fdc"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
       "id": "anime-keyframe-motion-director",
       "resourceSlug": "anime-keyframe-motion-director",
       "slashCommand": "/anime-motion",
@@ -1828,6 +1903,95 @@
           "sha256": "d49638c68f132ef2f0bf0c51245515fd95eefdb267fa52950438e9e71bca6cc5",
           "mediaType": "text/markdown; charset=utf-8",
           "objectKey": "objects/d49638c68f132ef2f0bf0c51245515fd95eefdb267fa52950438e9e71bca6cc5"
+        }
+      ],
+      "coverImage": "assets/cover.webp"
+    },
+    {
+      "id": "stage3d-action-blocking",
+      "resourceSlug": "stage3d-action-blocking",
+      "slashCommand": "/stage-blocking",
+      "version": "1.0.0",
+      "category": "film-directing",
+      "mediaType": "workflow",
+      "executionBoundary": "canvas-confirm",
+      "triggersGenerationCost": false,
+      "estimatedCostHint": "$0.00 (本地排演与分镜草稿)",
+      "titleZh": "从 3D 走位到二维动作分镜",
+      "titleEn": "Stage 3D Blocking for 2D Action Panels",
+      "summaryZh": "用 Sculta 布景排演追逐和闪避，逐镜检查人物遮挡与运动方向，把机位截图分别绑定到二维分镜草稿。",
+      "summaryEn": "Rehearse a chase or near miss in a Sculta set. Check silhouettes and screen direction, then pin each 2D panel to its own camera capture.",
+      "applicableScenariosZh": [
+        "追逐或交手时人物左右关系容易颠倒",
+        "需要从多个机位截图重绘漫画分镜"
+      ],
+      "applicableScenariosEn": [
+        "Maintaining screen direction through an action cut",
+        "Redrawing multiple camera captures as comic panels"
+      ],
+      "requiredInputsZh": [
+        "人物、动作节拍和目标画幅",
+        "已有的 3D 片场或要搭建的场景描述"
+      ],
+      "requiredInputsEn": [
+        "Characters, action beats and delivery aspect ratio",
+        "An existing stage or a description of the set"
+      ],
+      "expectedDeliverablesZh": [
+        "逐镜站位、机位与遮挡检查",
+        "经核对的截图路径与二维重绘提示词，可按需创建未运行的分镜草稿"
+      ],
+      "expectedDeliverablesEn": [
+        "Actor marks, camera pins and visibility checks for each beat",
+        "Verified capture paths and redraw prompts, with optional unrun panel drafts"
+      ],
+      "starterPromptZh": "在 3D 片场排演一场擦肩闪避，保持人物左右关系。把两个机位的截图分别用作分镜参考图，先停在草稿阶段。",
+      "starterPromptEn": "Block a near miss in Stage 3D. Keep the actors on the same sides of the frame and use separate camera captures for the two panel drafts. Stop before generation.",
+      "mcpTools": [
+        "opentv_get_canvas",
+        "opentv_create_canvas",
+        "opentv_get_node",
+        "opentv_build_3d_sculta",
+        "opentv_render_3d_views",
+        "opentv_stage_update",
+        "opentv_update_node",
+        "opentv_add_node",
+        "opentv_validate_canvas",
+        "opentv_list_models"
+      ],
+      "recommendedModels": [
+        "google/nano-banana-3/edit"
+      ],
+      "aspectRatios": [
+        "16:9",
+        "9:16"
+      ],
+      "tags": [
+        "3D 走位",
+        "Sculta",
+        "动作分镜",
+        "机位截图"
+      ],
+      "author": {
+        "name": "nateEc",
+        "official": false
+      },
+      "featured": false,
+      "entryFile": "SKILL.md",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "bytes": 5507,
+          "sha256": "5b094f4d21f7ab962fd9bf9893e4d464462cb283b80a7141c4980be3d583043b",
+          "mediaType": "text/markdown; charset=utf-8",
+          "objectKey": "objects/5b094f4d21f7ab962fd9bf9893e4d464462cb283b80a7141c4980be3d583043b"
+        },
+        {
+          "path": "assets/cover.webp",
+          "bytes": 127530,
+          "sha256": "0e3d4e30046222ca12db85125e31f48b076703c5a31c6ea449e437416026dd89",
+          "mediaType": "image/webp",
+          "objectKey": "objects/0e3d4e30046222ca12db85125e31f48b076703c5a31c6ea449e437416026dd89"
         }
       ],
       "coverImage": "assets/cover.webp"

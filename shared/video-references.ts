@@ -26,6 +26,17 @@ export function referenceProtocol(value?: string): value is ReferenceProtocol {
   return value === 'runway-reference' || value === 'openrouter-reference';
 }
 
+export function singleReferenceProvider(kind?: string) {
+  return kind === 'fal' || kind === 'wavespeed';
+}
+
+export function referenceImageIssue(data: CanvasNodeData, model: ModelDescriptor | undefined, images: number) {
+  if (images < 1) return 'video_ref_missing_image';
+  const kind = model?.providerKind ?? data.providerId ?? data.model?.trim().match(/^(fal|wavespeed):/)?.[1];
+  const limit = singleReferenceProvider(kind) ? 1 : model?.capabilities?.maxInputImages;
+  if (limit !== undefined && images > limit) return limit === 1 ? 'video_ref_single_image' : 'video_ref_unsupported';
+}
+
 export function hasReferenceMedia(refs?: VideoReferences) {
   return Boolean(refs && (refs.links.length || refs.videos.length || refs.audio.length));
 }
@@ -48,9 +59,20 @@ export function referenceBase(raw: string, protocol: ReferenceProtocol) {
   return url.href;
 }
 
+export function agnesApiBase(url: URL | null) {
+  if (!url || url.username || url.password || url.search || url.hash) return;
+  if (url.origin !== 'https://api.agnes-ai.cn' && url.origin !== 'https://apihub.agnes-ai.com') return;
+  const path = url.pathname.replace(/\/+$/, '');
+  // Saved /v1 channels can include empty delimiters. Root aliases must be bare.
+  if (path === '/v1' || (!path && !/[?#]/.test(url.href))) return url.origin + '/v1';
+}
+
 // Direct services have a fixed API root. Never rewrite relay paths or saved credential bindings.
 export function compatibleApiBase(raw: string) {
-  const host = URL.parse(raw)?.hostname;
+  const url = URL.parse(raw);
+  const agnes = agnesApiBase(url);
+  if (agnes) return agnes;
+  const host = url?.hostname;
   const protocol = host === 'api.dev.runwayml.com' ? 'runway-reference'
     : host === 'openrouter.ai' ? 'openrouter-reference' : undefined;
   if (!protocol) return raw;

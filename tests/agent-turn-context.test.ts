@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { eventBus } from '../server/events.ts';
 import { RUNTIME_SESSIONS } from '../server/projects/session-files.ts';
 import { loadLocalEnvOnce, type TextGenerationRequest } from '../server/providers/store.ts';
-import { describeAgentApproval, localizeAgentToolLabel } from '../shared/agent-utils.ts';
+import { classifyAgentTool, describeAgentApproval, localizeAgentToolLabel } from '../shared/agent-utils.ts';
 import { CURATED_MODELS } from '../shared/model-presets.ts';
 import type { CanvasNode } from '../shared/types.ts';
 
@@ -19,17 +19,16 @@ function node(id: string, type: CanvasNode['type']): CanvasNode {
 }
 
 test('Studio sends the selected shot, local graph and prior user request to native and Codex', async t => {
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-turn-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opentv-turn-'));
+  // Replacing process.env does not redirect the project library's native home lookup.
+  t.mock.method(os, 'homedir', () => home);
   const env = process.env;
   loadLocalEnvOnce(home);
   process.env = {
     HOME: home, USERPROFILE: home, PATH: home, OPENTV_HOME: home, OPENTV_TELEMETRY: '0', OPENTV_PI_AGENT: '0',
-    SystemRoot: env.SystemRoot,
+    SystemRoot: env.SystemRoot, TEMP: home, TMP: home, TMPDIR: home,
   };
-  t.after(async () => {
-    process.env = env;
-    await rm(home, { recursive: true, force: true });
-  });
+  t.after(() => { process.env = env; });
   // The fake app-server runs in Node without probing local CLI installations.
   const hook = registerHooks({
     resolve(specifier, context, next) {
@@ -45,12 +44,15 @@ test('Studio sends the selected shot, local graph and prior user request to nati
       return { url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true };
     },
   });
-  const { createServer } = await import('./fixtures/server.ts').finally(() => hook.deregister());
+  const { createServer, cleanupServerHome } = await import('./fixtures/server.ts').finally(() => hook.deregister());
+  const beforeRemove = cleanupServerHome(t, home, 5);
   const server = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'config.json'),
     templatesPath: path.join(home, 'templates.json'), enableWatcher: false, writeRuntimeState: false,
+    // Startup scans for abandoned exports. A replaced process.env need not change os.tmpdir().
+    jobLimits: { tempRoot: home },
   });
-  t.after(() => server.close());
+  beforeRemove(() => server.close());
   const { store, app, providers, agentRuntime } = server;
   const { project, canvas } = await store.createProject({
     name: 'Comic', kind: 'comic-drama', aspectRatio: '16:9',
@@ -324,6 +326,7 @@ test('Studio sends the selected shot, local graph and prior user request to nati
       ['opentv_add_node', { type: 'image' }],
       ['opentv_connect_nodes', { source: 'keep', target: 'other' }],
       ['opentv_disconnect_nodes', { edgeId: 'edge' }],
+      ['opentv_extract_video_frame', { nodeId: 'keep', target: 'last' }],
       ['opentv_import_asset', { assetRelativePath: 'assets/ball.png' }],
       ['opentv_stage_update', { nodeId: 'stage' }],
       ['opentv_instantiate_template', { templateId: 'preview' }],
@@ -428,8 +431,22 @@ test('a large short-drama selection keeps exact focus and marks the graph as par
 });
 
 test('Codex canvas approvals use the interface language for every supported edit', () => {
+  const frame = classifyAgentTool('opentv_extract_video_frame', { nodeId: 'shot', target: 'last' });
+  assert.equal(frame.category, 'canvas');
+  assert.equal(frame.nodeId, 'shot');
+  assert.equal(frame.readOnly, false);
+  assert.equal(localizeAgentToolLabel(frame.label, true), '截取视频帧');
+  const approval = { kind: 'tool' as const, title: 'fallback', tool: 'extract_video_frame', detail: '{}' };
+  assert.match(describeAgentApproval(approval, false).summary, /image node/);
+  assert.doesNotMatch(describeAgentApproval({ ...approval, detail: '{"createCanvasNode":false}' }, false).summary, /node/);
+  const describeFrame = (args: object, zh = false) =>
+    describeAgentApproval({ ...approval, detail: JSON.stringify(args) }, zh).target;
+  assert.equal(describeFrame({ nodeId: 'shot', target: 'first' }), 'shot · First frame');
+  assert.equal(describeFrame({ videoRelativePath: 'assets/videos/clip.mp4', target: 'last' }, true), 'clip.mp4 · 尾帧');
+  assert.equal(describeFrame({ filename: 'clip.mp4', target: 'time', timestampSec: 2.415 }), 'clip.mp4 · 2.415 s');
+  assert.equal(describeFrame({ nodeId: 'shot', target: 'time', timestampSec: 0 }, true), 'shot · 0 秒');
   for (const tool of ['batch_build_workflow', 'add_node', 'update_node', 'delete_node', 'connect_nodes',
-    'disconnect_nodes', 'import_asset', 'stage_update', 'create_canvas', 'instantiate_template']) {
+    'disconnect_nodes', 'import_asset', 'extract_video_frame', 'stage_update', 'create_canvas', 'instantiate_template']) {
     const approval = { kind: 'tool' as const, tool: 'opentv_' + tool, title: 'fallback', detail: '{}' };
     const en = describeAgentApproval(approval, false);
     const zh = describeAgentApproval(approval, true);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -13,6 +13,7 @@ import type {
   AgentContext, AgentId, AgentModelsStatus, AgentStatus, FileFormat, PreviewResult, RestoreResult,
 } from '../../server/agent-models/types.ts';
 import { readSwitchedAgentModel } from '../../server/agents/runtime.ts';
+import { cleanupServerHome } from '../fixtures/server.ts';
 import { startFakeLink } from './fake-link.ts';
 
 const fixtures: Record<AgentId, [string, FileFormat, string]> = {
@@ -25,13 +26,12 @@ const fixtures: Record<AgentId, [string, FileFormat, string]> = {
 
 test('all five adapters round trip over the local server and preserve independent edits', async t => {
   const home = await mkdtemp(path.join(os.tmpdir(), 'opentv agent integration-'));
+  t.mock.method(os, 'homedir', () => home);
   const bin = path.join(home, 'bin');
   const amr = path.join(home, '.amr');
   const originalEnv = process.env;
-  t.after(async () => {
-    process.env = originalEnv;
-    await rm(home, { recursive: true, force: true });
-  });
+  const beforeRemove = cleanupServerHome(t, home, 5);
+  t.after(() => { process.env = originalEnv; });
   // Use a private environment for this test process, including version-only CLI stubs.
   process.env = {
     OPENTV_AGENT_MODELS: '1',
@@ -49,7 +49,7 @@ test('all five adapters round trip over the local server and preserve independen
   const models = ['test/first', 'test/second'];
   const model = models[1];
   const link = await startFakeLink(models);
-  t.after(link.close);
+  beforeRemove(link.close);
   const runtimeKey = randomUUID();
   const controlKey = randomUUID();
   const previousKeys = { codex: randomUUID(), claude: randomUUID(), antigravity: randomUUID() };
@@ -77,9 +77,9 @@ test('all five adapters round trip over the local server and preserve independen
   };
   const server = await createServer({
     projectsDir: path.join(home, 'projects'), configPath: path.join(home, 'settings.json'),
-    enableWatcher: false, writeRuntimeState: false,
+    jobLimits: { tempRoot: home }, enableWatcher: false, writeRuntimeState: false,
   });
-  t.after(() => server.close());
+  beforeRemove(() => server.close());
   const { url } = await server.listen(0);
   async function request<T>(endpoint: string, body?: object): Promise<T> {
     const response = await fetch(url + '/api/agent-models/' + endpoint, {

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import type { BrowserWindow, dialog, MessageBoxOptions, SaveDialogOptions } from 'electron';
 import { writeFile } from 'node:fs/promises';
 import { BRAND } from '../../shared/brand.ts';
@@ -9,7 +10,7 @@ import exportText from './i18n/diagnostic-export.json' with { type: 'json' };
 export async function saveDiagnostics(
   options: Omit<ArchiveOptions, 'includeMemory' | 'sidecar'>,
   ui: {
-    locale: NativeLocale; cancel: string;
+    home: () => string; locale: NativeLocale; cancel: string;
     parent?: BrowserWindow;
     window: () => BrowserWindow | null;
     dialog: typeof dialog;
@@ -39,6 +40,8 @@ export async function saveDiagnostics(
   const { createDesktopArchive } = await import('./diagnostic-archive.ts');
   // fail-open: keep the local ZIP usable offline. Its manifest records sidecar_unavailable.
   const sidecar = await ui.archive().catch(() => undefined);
-  const data = await createDesktopArchive({ ...options, includeMemory, sidecar });
+  const shipIt = process.platform === 'darwin' ? path.join(ui.home(), 'Library', 'Caches',
+    options.channel === 'stable' ? 'io.opentv.desktop.ShipIt' : 'io.opentv.desktop.candidate.ShipIt', 'ShipIt_stderr.log') : undefined;
+  const data = await createDesktopArchive({ ...options, shipIt, includeMemory, sidecar });
   await writeFile(result.filePath, data, { mode: 0o600 });
 }

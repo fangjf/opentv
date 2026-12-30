@@ -38,6 +38,13 @@ export function guardCanvasDeletion(stage: HTMLElement | null, getState: () => A
   // React Flow clears box selection on document even if onBeforeDelete vetoes deletion.
   const doc = stage.ownerDocument;
   const root = productRoot ?? doc.body;
+  const onMouseDown = (event: MouseEvent) => {
+    // Keep the prompt caret so Backspace still edits text after React Flow pans.
+    if (event.button === 1 && event.target instanceof Element && event.target.closest('.react-flow') &&
+        stage.querySelector('.otv-dock-prompt-input:focus')) {
+      event.preventDefault();
+    }
+  };
   const onKeyDown = (event: KeyboardEvent) => {
     const deleteCode = event.code === 'Delete' || event.code === 'Backspace';
     if (event.key !== 'Delete' && event.key !== 'Backspace' && !deleteCode) return;
@@ -57,6 +64,10 @@ export function guardCanvasDeletion(stage: HTMLElement | null, getState: () => A
       event.stopPropagation();
     }
   };
+  stage.addEventListener('mousedown', onMouseDown, true);
   doc.documentElement.addEventListener('keydown', onKeyDown);
-  return () => doc.documentElement.removeEventListener('keydown', onKeyDown);
+  return () => {
+    stage.removeEventListener('mousedown', onMouseDown, true);
+    doc.documentElement.removeEventListener('keydown', onKeyDown);
+  };
 }

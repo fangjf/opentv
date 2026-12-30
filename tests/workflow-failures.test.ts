@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -8,20 +10,21 @@ import { toAssetRef } from '../server/projects/asset-paths.ts';
 import { NodeValidationError } from '../shared/node-validation.ts';
 import { VideoPendingError } from '../server/providers/errors.ts';
 import { ProjectStore } from '../server/projects/store.ts';
+import { createWorkflowProviderAdapter, ProviderService } from '../server/providers/store.ts';
 import { WorkflowExecutor, type ProviderGatewayLike } from '../server/workflows/executor.ts';
 import { createOpenDesignTaskFailureError, OpenDesignMediaError, VideoSubmissionUnknownError } from '../server/providers/opendesign.ts';
 import { formatUserError } from '../web/src/utils/errorDisplay.ts';
 import { canvasFixture, loadUi } from './helpers/agent-context-fixture.ts';
 import { VALID_MP4_BUFFER, VALID_PNG_BUFFER } from './fixtures/media.ts';
 
-async function fixture(t: TestContext, type: 'image' | 'video', batchCount = 1) {
+async function fixture(t: TestContext, type: 'image' | 'video' | 'audio', batchCount = 1) {
   const root = await mkdtemp(path.join(os.tmpdir(), 'workflow-failures-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const store = new ProjectStore(root);
   const { project, canvas } = await store.createProject({ name: 'Station' });
   const ids = [project.id, canvas.id] as const;
   await store.addNode(...ids, { type, id: 'shot', data: {
-    batchCount, prompt: 'Train', mode: type === 'video' ? 'text-to-video' : 'text-to-image',
+    batchCount, prompt: 'Train', mode: type === 'video' ? 'text-to-video' : type === 'image' ? 'text-to-image' : undefined,
   } });
   const unexpected = async () => { throw new Error('Unexpected generation'); };
   const providers: ProviderGatewayLike = {
@@ -365,4 +368,440 @@ for (const count of [1, 2]) test('an order arriving during preflight has ' + (co
   const warning = count === 1 ? 0 : 2;
   assert.equal(executor.getJob('check')?.batchWarning, warning);
   assert.equal((await store.getCanvas(...ids)).nodes[0].data.batchWarning, warning);
+});
+
+test('image node stopped before parent workflow retains charge warning without videoDispatch', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let calls = 0;
+  providers.generateImage = async input => {
+    calls++;
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  const child = executor.listJobs(ids[0]).find(j => j.workflowJobId === wfId);
+  assert.ok(child);
+  assert.equal(child.dispatched, true);
+  assert.equal(child.videoDispatch, undefined);
+  assert.equal(executor.cancelJob(child.id), true);
+  assert.match(executor.getJob(child.id)?.message ?? '', /Charges may still apply/i);
+
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, true);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(wfJob.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await wf;
+  assert.equal(calls, 1);
+});
+
+test('parent workflow stopped directly while image child is dispatched retains charge warning', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateImage = async input => {
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, true);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(wfJob.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await wf;
+});
+
+test('audio node stopped after beforeDispatch retains charge warning', async t => {
+  const { executor, ids, providers } = await fixture(t, 'audio', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateAudio = async input => {
+    await input.beforeDispatch?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  const run = assert.rejects(executor.runNode(...ids, 'shot', { jobId: 'aud-1' }));
+  await entered.promise;
+  assert.equal(executor.cancelJob('aud-1'), true);
+  const job = executor.getJob('aud-1')!;
+  assert.equal(job.dispatched, true);
+  assert.match(job.message ?? '', /Charges may still apply/i);
+  release.resolve();
+  await run;
+});
+
+test('cancelling an image workflow before dispatch or after onDispatchRejected preserves no-charge message', async t => {
+  const { executor, ids, providers } = await fixture(t, 'image', 1);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  providers.generateImage = async input => {
+    await input.beforeDispatch?.();
+    input.onDispatchRejected?.();
+    entered.resolve();
+    await release.promise;
+    throw new Error('aborted');
+  };
+  let wfId = '';
+  const wf = assert.rejects(
+    executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+  );
+  await entered.promise;
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, undefined);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0);
+  assert.equal(wfJob.message, '已取消');
+  release.resolve();
+  await wf;
+});
+
+test('cancelling a local-only generation keeps job and workflow exempt from charge warnings', async t => {
+  const cases: Array<{ model?: string; providerId?: string }> = [
+    { model: 'local/minimax-h3-ncnn', providerId: 'local-video' },
+    { model: 'local-h3', providerId: 'local-minimax-h3' },
+    { model: 'minimax-h3-local', providerId: 'local-minimax-h3' },
+    { model: 'LOCAL-H3', providerId: 'local-minimax-h3' },
+    { model: undefined, providerId: 'local-minimax-h3' },
+  ];
+  for (const data of cases) {
+    const { executor, ids, providers, store } = await fixture(t, 'video', 1);
+    await store.updateNode(...ids, 'shot', { data });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    providers.generateVideo = async input => {
+      await input.beforeDispatch?.();
+      entered.resolve();
+      await release.promise;
+      throw new Error('aborted');
+    };
+    let wfId = '';
+    const wf = assert.rejects(
+      executor.runWorkflow(...ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+    );
+    await entered.promise;
+    const child = executor.listJobs(ids[0]).find(j => j.workflowJobId === wfId);
+    assert.ok(child);
+    assert.equal(child.dispatched, undefined);
+    // Cancel child job first, then cancel its workflow.
+    assert.equal(executor.cancelJob(child.id), true);
+    assert.equal(executor.getJob(child.id)?.message, '已取消');
+    assert.equal(executor.cancelJob(wfId), true);
+    const wfJob = executor.getJob(wfId)!;
+    assert.equal(wfJob.dispatched, undefined);
+    assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0);
+    assert.equal(wfJob.message, '已取消');
+    release.resolve();
+    await wf;
+  }
+});
+
+test('isLocalOnlyDispatch rejects remote providers and submitted jobs', async () => {
+  const { isLocalOnlyDispatch } = await import('../server/workflows/cancellation.ts');
+  assert.equal(isLocalOnlyDispatch('local-h3', 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch('LOCAL-H3', 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch(undefined, 'local-minimax-h3'), true);
+  assert.equal(isLocalOnlyDispatch('local-h3', undefined), true);
+  assert.equal(isLocalOnlyDispatch('local/custom', undefined), true);
+  assert.equal(isLocalOnlyDispatch('local-h3', 'atlascloud'), false);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'openai-compatible'), false);
+  assert.equal(isLocalOnlyDispatch('local-h3', 'local-minimax-h3', true), false);
+  // Resolved provider kind takes precedence: custom local-video IDs and stale remote hints
+  // that resolve to a local-video provider are local-only, whereas any non-local resolved kind
+  // or submitted order stays billable.
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'studio', false, 'local-video'), true);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'atlascloud', false, 'local-video'), true);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'opendesign-account', false, 'local-video'), true);
+  assert.equal(isLocalOnlyDispatch(undefined, 'studio', false, 'local-video'), true);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'local-minimax-h3', false, 'atlascloud'), false);
+  assert.equal(isLocalOnlyDispatch('local-h3', 'studio', false, 'openai-compatible'), false);
+  assert.equal(isLocalOnlyDispatch('local/minimax-h3-fl2va', 'studio', true, 'local-video'), false);
+});
+
+async function startLocalTelaFixture(
+  t: TestContext,
+  opts: { completeBeforePause?: number } = {},
+) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'workflow-local-tela-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let submissions = 0;
+  let paused = Promise.withResolvers<void>();
+  let release = Promise.withResolvers<void>();
+  const completeBeforePause = opts.completeBeforePause ?? 0;
+
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
+    if (pathname === '/tela/v1/models') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [] }));
+      return;
+    }
+    if (req.method === 'GET' && pathname === '/clip.mp4') {
+      res.writeHead(200, { 'content-type': 'video/mp4' });
+      res.end(VALID_MP4_BUFFER);
+      return;
+    }
+    if (req.method === 'POST' && pathname === '/tela/v1/videos') {
+      submissions += 1;
+      const id = `tela-job-${submissions}`;
+      if (submissions <= completeBeforePause) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ id, status: 'completed', url: '/clip.mp4' }));
+        return;
+      }
+      paused.resolve();
+      void release.promise.then(() => {
+        if (!res.writableEnded) {
+          res.writeHead(202, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ id, status: 'queued' }));
+        }
+      });
+      return;
+    }
+    if (req.method === 'DELETE' && pathname.startsWith('/tela/v1/videos/')) {
+      res.writeHead(204).end();
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/tela/v1`;
+  const configPath = path.join(root, 'config.json');
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      providers: [
+        {
+          id: 'studio',
+          name: 'Studio Local Tela',
+          kind: 'local-video',
+          enabled: true,
+          baseUrl,
+          notes: 'engine=tela',
+        },
+      ],
+    }),
+  );
+  const service = new ProviderService(configPath);
+  const store = new ProjectStore(path.join(root, 'projects'));
+  const { project, canvas } = await store.createProject({ name: 'Tela Studio' });
+  const ids = [project.id, canvas.id] as const;
+  const executor = new WorkflowExecutor(store, createWorkflowProviderAdapter(service));
+  t.after(async () => {
+    executor.close();
+    release.resolve();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  return {
+    store,
+    ids,
+    service,
+    executor,
+    get paused() { return paused.promise; },
+    release() { release.resolve(); },
+    resetPause() {
+      paused = Promise.withResolvers<void>();
+      release = Promise.withResolvers<void>();
+    },
+    get submissions() { return submissions; },
+  };
+}
+
+test('stopping local Tela H3 with custom provider ID or stale remote provider hint reports no charge in both cancel orders', async t => {
+  const scenarios: Array<{ label: string; providerId?: string; cancelOrder: 'child-first' | 'workflow-first' }> = [
+    { label: 'custom studio ID (child-first)', providerId: 'studio', cancelOrder: 'child-first' },
+    { label: 'custom studio ID (workflow-first)', providerId: 'studio', cancelOrder: 'workflow-first' },
+    { label: 'stale atlascloud hint (child-first)', providerId: 'atlascloud', cancelOrder: 'child-first' },
+    { label: 'stale opendesign hint (workflow-first)', providerId: 'opendesign-account', cancelOrder: 'workflow-first' },
+  ];
+  for (const scenario of scenarios) {
+    const f = await startLocalTelaFixture(t);
+    await f.store.addNode(...f.ids, {
+      type: 'video',
+      id: 'shot',
+      data: {
+        prompt: 'Harbor dawn',
+        mode: 'text-to-video',
+        model: 'local/minimax-h3-fl2va',
+        providerId: scenario.providerId,
+      },
+    });
+    let wfId = '';
+    const wf = assert.rejects(
+      f.executor.runWorkflow(...f.ids, { all: true, onWorkflowStarted: id => { wfId = id; } }),
+    );
+    await f.paused;
+    const child = f.executor.listJobs(f.ids[0]).find(j => j.workflowJobId === wfId);
+    assert.ok(child, scenario.label);
+    assert.equal(child.dispatched, undefined, scenario.label);
+    if (scenario.cancelOrder === 'child-first') {
+      assert.equal(f.executor.cancelJob(child.id), true, scenario.label);
+      assert.equal(f.executor.getJob(child.id)?.message, '已取消', scenario.label);
+      assert.equal(f.executor.cancelJob(wfId), true, scenario.label);
+    } else {
+      assert.equal(f.executor.cancelJob(wfId), true, scenario.label);
+    }
+    const wfJob = f.executor.getJob(wfId)!;
+    assert.equal(wfJob.dispatched, undefined, scenario.label);
+    assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0, scenario.label);
+    assert.equal(wfJob.message, '已取消', scenario.label);
+    f.release();
+    await wf;
+  }
+});
+
+test('stopping on the fourth video of a custom local Tela batch reports no charge and keeps first three saved takes', async t => {
+  const { currentGeneration } = await import('../server/generation-tracking.ts');
+  const f = await startLocalTelaFixture(t);
+  await f.store.addNode(...f.ids, {
+    type: 'video',
+    id: 'shot',
+    data: {
+      batchCount: 4,
+      prompt: 'Harbor batch',
+      mode: 'text-to-video',
+      model: 'local/minimax-h3-fl2va',
+      providerId: 'studio',
+    },
+  });
+  const baseAdapter = createWorkflowProviderAdapter(f.service);
+  let attempt = 0;
+  const adapter: ProviderGatewayLike = {
+    ...baseAdapter,
+    generateVideo: async input => {
+      attempt += 1;
+      if (attempt <= 3) {
+        currentGeneration()?.resolved('local/minimax-h3-fl2va', 'studio', 'local-video');
+        await input.beforeDispatch?.();
+        return {
+          outputs: [{ buffer: VALID_MP4_BUFFER, mimeType: 'video/mp4' }],
+          model: 'local/minimax-h3-fl2va',
+          providerId: 'studio',
+        };
+      }
+      return baseAdapter.generateVideo(input);
+    },
+  };
+  const executor = new WorkflowExecutor(f.store, adapter);
+  t.after(() => executor.close());
+  let wfId = '';
+  let earlyError: unknown;
+  const wf = executor.runWorkflow(...f.ids, { all: true, onWorkflowStarted: id => { wfId = id; } });
+  const wfSettled = wf.then(() => { earlyError = new Error('workflow resolved unexpectedly'); }, err => { earlyError = err; });
+  await Promise.race([f.paused, wfSettled]);
+  if (earlyError) throw earlyError;
+  assert.equal(attempt, 4);
+  assert.equal(f.submissions, 1);
+  const child = executor.listJobs(f.ids[0]).find(j => j.workflowJobId === wfId);
+  assert.ok(child);
+  assert.equal(child.dispatched, undefined);
+  assert.equal(executor.cancelJob(child.id), true);
+  assert.equal(executor.getJob(child.id)?.message, '已取消');
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, undefined);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 0);
+  assert.equal(wfJob.message, '已取消');
+  f.release();
+  await assert.rejects(wf);
+  const savedNode = (await f.store.getCanvas(...f.ids)).nodes.find(n => n.id === 'shot');
+  assert.equal(savedNode?.data.takeHistory?.length, 3);
+  const generatedAssets = (await f.store.listAssets(f.ids[0])).filter(a => a.source === 'generated' && a.nodeId === 'shot');
+  assert.equal(generatedAssets.length, 3);
+});
+
+test('mixed workflow with local Tela video and submitted remote image retains remote charge warning even after remote child record expires', async t => {
+  const f = await startLocalTelaFixture(t);
+  await f.store.addNode(...f.ids, {
+    type: 'video',
+    id: 'local-shot',
+    data: {
+      prompt: 'Harbor local',
+      mode: 'text-to-video',
+      model: 'local/minimax-h3-fl2va',
+      providerId: 'studio',
+    },
+  });
+  await f.store.addNode(...f.ids, {
+    type: 'image',
+    id: 'remote-shot',
+    data: {
+      prompt: 'Harbor remote',
+      mode: 'text-to-image',
+      model: 'remote/img',
+      providerId: 'atlascloud',
+    },
+  });
+  const baseAdapter = createWorkflowProviderAdapter(f.service);
+  const remoteEntered = Promise.withResolvers<void>();
+  const remoteRelease = Promise.withResolvers<void>();
+  const adapter: ProviderGatewayLike = {
+    ...baseAdapter,
+    validateMediaBindings: undefined,
+    isAccountImage: undefined,
+    generateImage: async input => {
+      await input.beforeDispatch?.();
+      remoteEntered.resolve();
+      await remoteRelease.promise;
+      throw new Error('aborted');
+    },
+  };
+  const executor = new WorkflowExecutor(f.store, adapter, { ttlMs: 10, maxFinished: 1 });
+  t.after(() => executor.close());
+  let wfId = '';
+  let earlyError: unknown;
+  const wf = executor.runWorkflow(...f.ids, { all: true, onWorkflowStarted: id => { wfId = id; } });
+  const wfSettled = wf.then(() => { earlyError = new Error('workflow resolved unexpectedly'); }, err => { earlyError = err; });
+  await Promise.race([Promise.all([f.paused, remoteEntered.promise]), wfSettled]);
+  if (earlyError) throw earlyError;
+  const children = executor.listJobs(f.ids[0]).filter(j => j.workflowJobId === wfId);
+  const localChild = children.find(j => j.nodeId === 'local-shot');
+  const remoteChild = children.find(j => j.nodeId === 'remote-shot');
+  assert.ok(localChild && remoteChild);
+  assert.equal(localChild.dispatched, undefined);
+  assert.equal(remoteChild.dispatched, true);
+
+  // Stop remote child first and evict its finished record; local child stays non-billable.
+  assert.equal(executor.cancelJob(remoteChild.id), true);
+  assert.match(executor.getJob(remoteChild.id)?.message ?? '', /Charges may still apply/i);
+  remoteRelease.resolve();
+  await new Promise(resolve => setTimeout(resolve, 40));
+  assert.equal(executor.getJob(remoteChild.id), undefined);
+
+  assert.equal(executor.cancelJob(wfId), true);
+  const wfJob = executor.getJob(wfId)!;
+  assert.equal(wfJob.dispatched, true);
+  assert.equal(wfJob.cancelledSummary?.stoppedDispatched, 1);
+  assert.match(wfJob.message ?? '', /Charges may still apply/i);
+  f.release();
+  await assert.rejects(wf);
+});
+
+test('mixed workflow prefers active videoDispatch workspace over generic dispatched image child', async () => {
+  const { summarizeWorkflowCancellation } = await import('../server/workflows/cancellation.ts');
+  const base = { projectId: 'p', canvasId: 'c', kind: 'node' as const, progress: 0, startedAt: '2026-01-01T00:00:00Z', status: 'running' as const };
+  const summary = summarizeWorkflowCancellation([
+    { ...base, id: 'img-1', dispatched: true },
+    { ...base, id: 'vid-1', dispatched: true, videoDispatch: { status: 'submitting', workspaceId: 'ws-alpha' } },
+  ]);
+  assert.equal(summary.stoppedDispatched, 2);
+  assert.equal(summary.video?.videoDispatch?.workspaceId, 'ws-alpha');
 });

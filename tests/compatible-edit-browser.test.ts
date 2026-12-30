@@ -119,13 +119,19 @@ test('Enter cancels and double clicks submit just one replacement for edits and 
     assert.equal(await text(cancel), labels.cancel);
     assert.equal(await text(confirm), labels.confirm);
     assert.match(await text(dialog + ' .otv-confirm-description') ?? '', labels.message);
+    assert.equal(runs, 0);
     assert.deepEqual(calls, []);
     if (screenshots) await page.screenshot({ path: join(screenshots, shot + '-confirm.png') });
     await page.click(confirm, { count: 2 });
     await page.waitForFunction(selector => !document.querySelector(selector), {}, choice);
     await page.waitForNetworkIdle();
+    // The background job can still be saving after the browser goes idle.
+    await t.waitFor(async () => {
+      const order = (await store.getProject(project.id)).videoOrders?.at(-1);
+      assert.equal(order?.taskId, 'replacement');
+      assert.equal(order.status, 'saved', calls.join(','));
+    }, { timeout: 10000 });
     assert.equal(runs, 1);
-    assert.equal((await store.getProject(project.id)).videoOrders?.at(-1)?.status, 'saved', calls.join(','));
     assert.deepEqual(calls.splice(0), [edit ? 'POST /v1/videos/edits' : 'POST /v1/videos', 'GET /v1/videos/replacement/content']);
     await page.close();
   }

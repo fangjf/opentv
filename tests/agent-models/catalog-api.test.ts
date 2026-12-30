@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { enable, preview } from '../../server/agent-models/engine/index.ts';
@@ -9,7 +9,8 @@ import { createServer } from '../fixtures/server.ts';
 import type { LocalAgentInfo } from '../../shared/types.ts';
 
 test('list and inspect agree on switched CLI models and legacy DSH settings', async t => {
-  const home = await mkdtemp(path.join(tmpdir(), 'opentv-agent-catalog-'));
+  const home = await mkdtemp(path.join(os.tmpdir(), 'opentv-agent-catalog-'));
+  t.mock.method(os, 'homedir', () => home);
   const configPath = path.join(home, 'config.json');
   const original = process.env;
   process.env = {
@@ -42,7 +43,7 @@ if (process.argv.slice(2).join(' ') === '--profile headless --help') console.err
 
   const studio = await createServer({
     projectsDir: path.join(home, 'projects'), configPath,
-    templatesPath: path.join(home, 'templates.json'), enableWatcher: false,
+    templatesPath: path.join(home, 'templates.json'), jobLimits: { tempRoot: home }, enableWatcher: false,
   });
   try {
     const response = await studio.app.request('/api/agents?refresh=true');

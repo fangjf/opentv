@@ -138,6 +138,7 @@ export const UI_CLICK_REGISTRY = {
     view_detail: { tier: 'core', navTarget: 'modal' },
     install_skill: { tier: 'core', navTarget: 'none' },
     toggle_skill: { tier: 'core', navTarget: 'none' },
+    create_custom_skill: { tier: 'core', navTarget: 'none' },
     import_custom_skill: { tier: 'core', navTarget: 'none' },
     mount_skill: { tier: 'core', navTarget: 'none' },
   },
@@ -257,6 +258,7 @@ export const UI_CLICK_REGISTRY = {
     toggle_minimap: { tier: 'utility', navTarget: 'none' },
   },
   canvas_create: {
+    extract_video_frame: { tier: 'core', navTarget: 'none' },
     add_node: { tier: 'core', navTarget: 'none' },
     add_preset_chain: { tier: 'core', navTarget: 'none' },
     connect_nodes: { tier: 'core', navTarget: 'none' },

@@ -31,7 +31,8 @@ import type { AgentExecutionMode, AspectRatio, MentionItem } from '@shared/types
 import { publicSkillTrackingId } from '@shared/skill-catalog';
 import { buildWorkspacePath } from '../../router/paths';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
-import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
+import { useAppStore } from '../../store/useAppStore';
+import { useHomeDraftScope } from './useHomeDraftScope';
 import { useSkillsStore } from '../../store/useSkillsStore';
 import { LazyStyle } from '@/components/common/LazyStyle';
 import slashSkillsCss from './slash-skills.css?inline';
@@ -55,8 +56,10 @@ import {
 } from '../../utils/composerFiles';
 import { FeaturedTemplateWall } from './FeaturedTemplateWall';
 import { HomeImportMenu } from './HomeImportMenu';
+import { homePrompt } from './homePrompt';
 import { HomeExamples } from './HomeExamples';
 import { HomeSeedanceBanner } from './HomeSeedanceBanner';
+import { ProjectListNotice } from './ProjectListNotice';
 import { RecentProjects } from './RecentProjects';
 
 interface StagedLocalFile extends ComposerAttachmentItem {
@@ -98,27 +101,22 @@ export function HomeView() {
   const clearPendingSkills = useSkillsStore((s) => s.clearPendingSkills);
   const trackSkillMarketplaceAction = useSkillsStore((s) => s.trackSkillMarketplaceAction);
 
-  const drafts = useAppStore((s) => s.preferences);
-  const scope = agentDraftScope(accountStatus);
-  const storageKey = homeDraftKey(accountStatus);
+  const { drafts, scope, storageKey } = useHomeDraftScope();
   const [texts, updateTexts] = useState<Record<string, string>>({});
   // Show the submitted draft while setup awaits confirmation without copying it to the signed-in account.
   const setupPrompt = useAppStore(s => s.modal?.kind === 'provider-setup' && s.modal.pendingAction?.kind === 'home-launch'
     ? s.modal.pendingAction.draft.content : undefined);
-  const savedPrompt = useMemo(() => {
-    try { return storageKey && drafts.get(storageKey); }
-    catch { return null; }
-  }, [drafts, storageKey]);
-  const prompt = texts[scope] ?? savedPrompt ?? '';
+  const draft = useMemo(() => homePrompt(drafts, scope, storageKey), [drafts, scope, storageKey]);
+  const savedPrompt = useMemo(() => draft.read(), [draft]);
+  const prompt = texts[scope] ?? savedPrompt;
   const [draftTracking] = useState(createHomeDraftTracking);
   const composingRef = useRef<boolean>(false);
   const setPrompt = useCallback((next: React.SetStateAction<string>) => {
     const value = typeof next === 'function' ? next(prompt) : next;
     // Acceptance may arrive after navigation unmounted the composer.
-    try { if (storageKey) drafts.set(storageKey, value); }
-    catch { /* Keep editing in memory if storage is full or disabled. */ }
+    draft.write(value);
     updateTexts(prev => ({ ...prev, [scope]: value }));
-  }, [scope, storageKey, drafts, prompt]);
+  }, [scope, draft, prompt]);
   const example = useExampleReplacement(scope, { title: '', text: prompt }, next => setPrompt(next.text));
   const markDraftEditedIfNeeded = (value: string) => {
     if (composingRef.current) return;
@@ -584,6 +582,7 @@ export function HomeView() {
     setSettingsOpen(false);
     setCreating(true);
     try {
+      if (!bootstrapped) await useAppStore.getState().bootstrap(); // The agent needs the resolved account.
       const firstStem = filesToUpload[0]?.name.replace(/\.[^.]+$/, '') || '';
       const shortTitle = (trimmedPrompt || firstStem).replace(/\s+/g, ' ').slice(0, 18);
       const created = await createProject({
@@ -735,9 +734,7 @@ export function HomeView() {
           }}
           data-testid="new-canvas-card"
         >
-          <span className="otv-hero-plus-tile" aria-hidden="true">
-            <RiAddLine size={22} />
-          </span>
+          <span className="otv-hero-plus-tile" aria-hidden="true"><RiAddLine size={22} /></span>
           <span className="otv-hero-title">{t.home.newCanvasTitle}</span>
         </Button>
 
@@ -805,8 +802,9 @@ export function HomeView() {
             }}
           />
         </div>
-        {projects.length > 0 && <RecentProjects projects={projects} />}
+        <RecentProjects projects={projects} />
       </section>
+      <ProjectListNotice />
 
       <section className="otv-home-agent-band" aria-label={t.home.composerAgentBadge}>
         <div className="otv-home-agent-inner">
